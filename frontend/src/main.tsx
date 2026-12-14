@@ -29,22 +29,13 @@ import { Signal, Registration } from "./Signal";
 import { Session } from "./Session";
 import { LyricLanguage, Reanalyze, languageName } from "./Languages";
 
-export async function api(path = "", method = "GET", body?: FormData | object) {
-  const response = await fetch("/api/songs" + path, {
-    method,
-    headers:
-      body instanceof FormData ? {} : { "Content-Type": "application/json" },
-    body: body instanceof FormData ? body : JSON.stringify(body),
-  });
-  const result = await response.json();
-  if (!response.ok)
-    throw new Error(
-      typeof result.detail === "string"
-        ? result.detail
-        : "Could not save. Check the values and try again.",
-    );
-  return result;
-}
+import { api, RequestError, requestJson } from "./api";
+
+type Notice = {
+  message: string;
+  upload?: { file: File; mode: string };
+};
+
 function App() {
   const [songs, list] = useState<Song[]>([]),
     [active, open] = useState<Song>(),
@@ -54,7 +45,7 @@ function App() {
     [dark, theme] = useState(
       document.documentElement.dataset.theme !== "light",
     ),
-    [error, report] = useState(""),
+    [error, setError] = useState<Notice>(),
     [drag, drop] = useState(false),
     [busy, work] = useState(false),
     [languages, setLanguages] = useState<string[]>([]),
@@ -62,6 +53,9 @@ function App() {
     [retry, setRetry] = useState<Song>(),
     [help, info] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  function report(message: string) {
+    setError(message ? { message } : undefined);
+  }
   function refresh() {
     api()
       .then(list)
@@ -73,15 +67,14 @@ function App() {
       open(id ? await api("/" + id) : undefined);
       refresh();
       window.scrollTo(0, 0);
-    } catch {
+    } catch (e) {
       location.hash = "";
-      report("Song unavailable.");
+      report(e instanceof RequestError ? e.message : "Song unavailable.");
     }
   }
   useEffect(() => {
     navigate();
-    fetch("/api/languages")
-      .then((resp) => resp.json())
+    requestJson("/api/languages")
       .then((codes: string[]) =>
         setLanguages(
           codes.sort((a, b) => languageName(a).localeCompare(languageName(b))),
@@ -141,19 +134,30 @@ function App() {
     });
     return () => feeds.forEach((f) => f.close());
   }, [running]);
-  async function upload(file?: File) {
+  async function upload(file?: File, language = mode) {
     if (!file || busy) return;
+    if (file.size > 300 * 1024 ** 2) {
+      report("File exceeds 300 MB. Choose a smaller recording.");
+      return;
+    }
     report("");
     work(true);
     const data = new FormData();
     data.append("file", file);
     try {
-      const song = await api("?mode=" + mode, "POST", data);
+      const song = await api("?mode=" + language, "POST", data);
       chooseMode("auto");
       location.hash = song.id;
       refresh();
     } catch (e) {
-      report((e as Error).message);
+      setError({
+        message:
+          e instanceof Error ? e.message : "Could not upload the recording.",
+        upload:
+          e instanceof RequestError && e.retryable
+            ? { file, mode: language }
+            : undefined,
+      });
     } finally {
       work(false);
     }
@@ -280,7 +284,16 @@ function App() {
       </header>
       {error && (
         <div className="toast" role="alert">
-          {error}
+          <span>{error.message}</span>
+          {error.upload && (
+            <button
+              className="retryUpload"
+              onClick={() => upload(error.upload?.file, error.upload?.mode)}
+              disabled={busy}
+            >
+              Retry upload
+            </button>
+          )}
           <button aria-label="Dismiss" onClick={() => report("")}>
             <X />
           </button>

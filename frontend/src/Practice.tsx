@@ -20,7 +20,7 @@ import {
   TriangleAlert,
   Timer,
 } from "lucide-react";
-import { api } from "./main";
+import { api } from "./api";
 import { languageName } from "./Languages";
 import {
   Song,
