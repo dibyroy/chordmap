@@ -2,7 +2,7 @@
 
 Upload a recording and practice from an editable, time-synced chord sheet. The app runs on your computer. No account, API key or paid model service is needed.
 
-The local chord recognizer combines a small trained model with harmonic templates, bass tracking and a sequence decoder. On 62 reserved GuitarSet performances, exact chord matches improved from 34.08% to 38.47% and correct roots from 72.13% to 76.76%. Full labels often need correction. See [accuracy and testing](docs/ACCURACY.md) for results by style, failure cases and reproduction commands.
+Version 10 tracks changes above a sustained bass note and checks repeated passages against the recording. On one full-band development song, exact chord matches near the same printed words rose from 8 to 29 out of 61. Lyrics word error against that chart fell from 20.3% to 10.3%. Results on 62 reserved GuitarSet performances stayed at 38.47% exact with separation off. See [the evaluation](docs/ACCURACY.md) for methods, caveats and tests.
 
 ## Run
 

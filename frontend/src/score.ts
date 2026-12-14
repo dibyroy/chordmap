@@ -104,6 +104,7 @@ export interface Cell {
   text: string;
   estimated?: boolean;
   forced?: boolean;
+  leadMs?: number;
   bar?: boolean;
   span?: number;
 }
@@ -249,7 +250,13 @@ export function layout(a: Analysis): Sheet {
       const right =
         j + 1 === lines.length
           ? end
-          : (line.at(-1)!.end + lines[j + 1][0].start) / 2;
+          : Math.max(
+              line.at(-1)!.end,
+              Math.min(
+                (line.at(-1)!.end + lines[j + 1][0].start) / 2,
+                lines[j + 1][0].start - 0.26,
+              ),
+            );
       const row = lyricRow(
         line,
         changes.filter((c) => c.start >= left && c.start < right),
@@ -260,6 +267,38 @@ export function layout(a: Analysis): Sheet {
     return { section, rows };
   });
 }
+// Keep the time-based layout intact for playback and evaluation. When a
+// pickup lands just before the next word, print it over the leading edge
+// of that word. Never move a mid-word change or combine two chord labels.
+export function displayCells(row: Row): Cell[] {
+  if (row.instrumental) return row.cells;
+  const result: Cell[] = [];
+  for (const cell of row.cells) {
+    const previous = result.at(-1);
+    if (
+      cell.word &&
+      !cell.chord &&
+      previous?.chord &&
+      !previous.word &&
+      !previous.text
+    ) {
+      const lead = cell.word.start - previous.chord.start;
+      // A line-opening pickup has no preceding lyric on the same row.
+      const limit = cell.word === row.words[0] ? 0.26 : 0.15;
+      if (lead > 0 && lead <= limit) {
+        result[result.length - 1] = {
+          ...cell,
+          chord: previous.chord,
+          leadMs: Math.round(lead * 1000),
+        };
+        continue;
+      }
+    }
+    result.push(cell);
+  }
+  return result;
+}
+
 export function exportText(
   a: Analysis,
   title: string,
@@ -320,7 +359,7 @@ export function exportText(
     for (const row of rows) {
       let top = "",
         bottom = "";
-      for (const cell of row.cells) {
+      for (const cell of displayCells(row)) {
         const c = cell.chord ? label(cell.chord) : "";
         if (row.instrumental || pro) {
           bottom +=

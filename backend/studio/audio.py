@@ -16,7 +16,7 @@ LIMIT = 1200
 MODEL = os.getenv("CHORDMAP_MODEL", "small")
 DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
 SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
-CONFIG = f"v9:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
+CONFIG = f"v10:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
 
 
 def ffmpeg(file, *args):
@@ -164,7 +164,7 @@ def transcribe(vocals, mix, warnings):
         task="transcribe",
         beam_size=5,
         word_timestamps=True,
-        condition_on_previous_text=False,
+        condition_on_previous_text=True,
         temperature=0,
         vad_filter=False,
         hallucination_silence_threshold=2.0,
@@ -210,7 +210,12 @@ def transcribe(vocals, mix, warnings):
             )
             continue
         for w in tokens:
-            if not w.word.strip() or w.start >= len(mix) / SR:
+            if (
+                not w.word.strip()
+                or w.start >= len(mix) / SR
+                or len(w.word.strip()) > 500
+                or re.search(r"(.)\1{19}", w.word)
+            ):
                 continue
             words.append(
                 dict(
@@ -221,7 +226,95 @@ def transcribe(vocals, mix, warnings):
                     alignment="whisper" if w.end > w.start else "estimated",
                 )
             )
+    try:
+        words = recover_repeats(words, signal, vocals, mix, info.language)
+    except (RuntimeError, ValueError):
+        warnings.append(
+            "Could not check gaps for repeated vocals. Kept the first transcription."
+        )
     return words, info.language
+
+
+def recover_repeats(words, signal, vocals, mix, language):
+    """Retry voiced holes with both neighbors audible. Never copy lyrics.
+
+    A second decode must independently hear a repeated phrase. Avoid
+    decoding backing noise, long held vowels and entire instrumental breaks.
+    """
+    if vocals is mix or len(words) < 6:
+        return words
+
+    def rms(x):
+        return np.sqrt(np.mean(x * x) + 1e-12)
+
+    def normalize(text):
+        return re.sub(r"[^\w]", "", text.casefold())
+
+    reference = [normalize(w["text"]) for w in words]
+    phrases = set(zip(reference, reference[1:], reference[2:]))
+    typical = rms(vocals)
+    result = []
+    for i, w in enumerate(words[:-1]):
+        result.append(w)
+        a, b = w["end"], words[i + 1]["start"]
+        if not 3.5 < b - a < 18:
+            continue
+        region = slice(round((a + 0.4) * SR), round((b - 0.4) * SR))
+        level = rms(vocals[region])
+        if level < max(0.0001, typical * 0.26, rms(mix[region]) * 0.09):
+            continue
+        left = max(0, a - 5)
+        clip = signal[round(left * 16000) : round((b + 5) * 16000)]
+        prompt = " ".join(
+            t["text"] for t in words[max(0, i - 65) : i] if t["end"] <= left
+        )[-200:]
+        segments, _ = whisper().transcribe(
+            clip,
+            language=language,
+            initial_prompt=prompt or None,
+            beam_size=5,
+            word_timestamps=True,
+            condition_on_previous_text=False,
+            temperature=0,
+            hallucination_silence_threshold=2.0,
+        )
+        candidate = []
+        for s in segments:
+            if s.avg_logprob < -1.0 or s.no_speech_prob > 0.7:
+                continue
+            for t in s.words or []:
+                start, end = round(t.start + left, 3), round(t.end + left, 3)
+                if not a + 0.15 <= start < end <= b - 0.15 or end - start > 1.8:
+                    continue
+                text = t.word.strip()
+                if not text or len(text) > 100:
+                    continue
+                candidate.append(
+                    dict(
+                        text=text,
+                        start=start,
+                        end=end,
+                        confidence=float(t.probability),
+                        alignment="whisper",
+                    )
+                )
+        if len(candidate) < 3 or np.mean([t["confidence"] for t in candidate]) < 0.55:
+            continue
+        tokens = [normalize(t["text"]) for t in candidate]
+        # Each recovered word must belong to a corroborated span.
+        supported = set()
+        for k, triple in enumerate(zip(tokens, tokens[1:], tokens[2:])):
+            if (
+                all(triple)
+                and len(set(triple)) > 1
+                and triple in phrases
+                and candidate[k + 2]["end"] - candidate[k]["start"] < 3.5
+            ):
+                supported.update((k, k + 1, k + 2))
+        if len(supported) == len(candidate):
+            result.extend(candidate)
+    result.append(words[-1])
+    return result
 
 
 @lru_cache(1)

@@ -1,5 +1,32 @@
 # Chord recognition results
 
+## Version 10 · Full-band development case
+
+The recording was Jonathan Coulton’s [Code Monkey](https://www.jonathancoulton.com/2006/04/14/thing-a-week-29-code-monkey/) from *JoCo Looks Back*, [MP3 source](https://archive.org/details/jonathan-coulton-code-monkey), [artist terms](https://www.jonathancoulton.com/faq/). The 190.56-second decode has SHA-256 input hash `0235a640168081a248437fdc6d9333ad18d2fa16d88173baccbc3212259a8ab6`. Version 9 was commit `265a0a4`. Version 10 used the same CPU, small Whisper model, separation and English CTC aligner. A fresh upload took 211 seconds under concurrent test load. A second run with cached stems took 136 seconds. The words, events, timestamps and flags agreed. No chart, artist, title, edits or lyrics went into inference.
+
+We compared both results with a user-provided three-page Ultimate Guitar PDF. This song informed the design, so these are development results. The PDF is an untimed guitar arrangement. The data cannot establish absolute timing error or duration-weighted chord accuracy. No recording, reference chart or transcript is included in the repository.
+
+| Measure on the same 61 printed positions | v9 | v10 |
+| --- | ---: | ---: |
+| Right root sounding during word | 44 | 52 |
+| Right root onset strictly inside word | 12 | 16 |
+| Right root onset within 200 ms of word interval | 33 | 43 |
+| Full symbol at that nearby onset | 8 | 29 |
+| Full symbol sounding during word | 15 | 37 |
+
+We merged adjacent equal printed roots, treating a restart after N.C. as a new position. Of 94 positions, 22 have no lyric letter directly under the first chord character. We matched the remaining words using case-insensitive minimum word edit distance with internal apostrophes retained. Both outputs matched the same 61 anchors. Version 10 matched five more. Across all 66, 46 had a nearby same-root onset and 31 matched the full chord there. One match treats E* as E because the star indicates palm muting. Each chart position uses the closest same-root event to its word interval. No nearby onset was reused. G# and Ab are equivalent in this comparison. Word times come from the respective app run. These counts exclude same-root changes of quality. The strict test measures original times before visual pickup placement.
+
+Word error was 59/290 (20.3%) in v9 and 30/290 (10.3%) in v10, including 14 substitutions, 7 omissions and 9 insertions in v10. Spelling differences and audible repeats omitted by the printout count as edits. V10 found the four first-verse B/E and A/E pairs, gave Emaj7/D# at all three descending chorus bass changes and found both major-to-minor turns in the second fill. It still missed the subsequent minor sixth and seventh, and it misheard part of the refrain.
+
+There were 137 events including rests, up from 99. 115 carried review flags. Aligning 94 written root groups with 127 detected groups gives 87 matches, 37 insertions, 4 deletions and 3 substitutions under minimum edit distance with matches preferred on ties. Some insertions reflect details omitted by the chart, others may be spurious. Review the sheet against the recording before relying on it.
+
+## Additional checks
+
+- A targeted development control stacks quiet major triads over a louder fixed bass in every key, with seven 750 ms chords per exercise. Each uses isolated synthetic stems directly. Across the 12 transpositions, duration-weighted exact agreement went from 0% (the previous decoder held a power chord) to 97.3%, with 23.6 ms mean nearest-change error. [Results](pedals.csv). Run `uv run --frozen --extra dev pytest tests/test_arrangement.py` from backend. This is one repeated pattern, with no stem separation error.
+- The same 104 mix-only GuitarSet takes as below reproduced the v9 metrics. The new chord path needs separated stems. The two MP3 controls retained 96.49% and 95.97% exact scores, with 0/9 spoken-digit errors. These controls give limited evidence about other genres and languages.
+
+## Version 9 baseline
+
 The v9 recognizer improved the exact chord label on average, with the largest gains on rock. It still misses many chord qualities and changes. For a recording with unfamiliar voicings, listen through at reduced speed and use Edit to check the chord, including its bass note. Review marks are useful but miss errors.
 
 ## Real guitar performances
@@ -45,7 +72,7 @@ Linux CPU, two cores available, cached model weights. FFmpeg, four-stem separati
 | Instrumental | 96.49% | 57.5 ms | 18.14 s |
 | With nine recorded spoken digits | 95.97% | 66.0 ms | 24.85 s |
 
-The spoken control had 0/9 word errors, 105.6 ms mean absolute word start error and 5/5 within-word changes inside the correct word within 200 ms of the reference. The previous published control reached 4/5. The instrumental triggered a low vocal energy warning. The timing figures depend on local load. **Singing accuracy remains unmeasured.** This iteration changed chord recognition and review, leaving the transcription model unchanged.
+The spoken control had 0/9 word errors, 105.6 ms mean absolute word start error and 5/5 within-word changes inside the correct word within 200 ms of the reference. The previous published control reached 4/5. The instrumental triggered a low vocal energy warning. The timing figures depend on local load. At that point no sung-word comparison had been run. This iteration changed chord recognition and review, leaving the transcription model unchanged.
 
 The packaged Karissa Hobbs recording, rerun with cached stems, produced 122 words, 73 with letter timings, 48 chord events and two vocal warnings. There is no independent annotation for it. Cedar Trail and Afterglow retained the respective 12 and 16 expected chords, with no recognized words. See [earlier measurements](EVALUATION.md) for their charts.
 

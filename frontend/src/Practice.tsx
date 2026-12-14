@@ -26,6 +26,7 @@ import {
   Analysis,
   shape,
   layout,
+  displayCells,
   clock,
   exportText,
   Word,
@@ -204,7 +205,12 @@ export function Practice({ song, original, more, report }: Props) {
     repeat(i);
     void media.current!.play();
   }
-  const chordButton = (c: Chord, estimated = false, forced = false) => (
+  const chordButton = (
+    c: Chord,
+    estimated = false,
+    forced = false,
+    leadMs?: number,
+  ) => (
     <button
       className={
         "chord" +
@@ -214,11 +220,13 @@ export function Practice({ song, original, more, report }: Props) {
       data-start={c.start}
       title={
         clock(c.start) +
-        (estimated
-          ? " · estimated position"
-          : forced
-            ? " · CTC letter alignment"
-            : "") +
+        (leadMs != null
+          ? ` · ${leadMs} ms before word`
+          : estimated
+            ? " · estimated position"
+            : forced
+              ? " · CTC letter alignment"
+              : "") +
         (c.review ? " · check chord" : "")
       }
       onClick={() => choose({ chord: c })}
@@ -230,7 +238,7 @@ export function Practice({ song, original, more, report }: Props) {
     // Keep split syllables and any immediately preceding pickups together
     // until the whole group is wider than the viewport.
     const groups: Row["cells"][] = [];
-    for (const cell of row.cells) {
+    for (const cell of displayCells(row)) {
       const previous = groups.at(-1)?.at(-1);
       if (
         !previous ||
@@ -249,13 +257,16 @@ export function Practice({ song, original, more, report }: Props) {
         {groups.map((cells, g) => (
           <div className="anchorGroup" key={g}>
             {cells.map(
-              ({ chord, word: w, text, bar, estimated, forced, span }, k) => (
+              (
+                { chord, word: w, text, bar, estimated, forced, leadMs, span },
+                k,
+              ) => (
                 <div
                   key={k}
                   className={"cell" + (bar ? " bar" : "")}
                   style={span ? { minWidth: span * 1.7 + "em" } : {}}
                 >
-                  {chord && chordButton(chord, estimated, forced)}
+                  {chord && chordButton(chord, estimated, forced, leadMs)}
                   {w ? (
                     <button
                       className={

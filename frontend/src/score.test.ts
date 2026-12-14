@@ -1,5 +1,13 @@
 import { it, expect } from "vitest";
-import { Analysis, Chord, layout, shape, graphemes, exportText } from "./score";
+import {
+  displayCells,
+  Analysis,
+  Chord,
+  layout,
+  shape,
+  graphemes,
+  exportText,
+} from "./score";
 const changes = [0, 0.3, 1, 1.3, 1.33, 1.9, 2.2, 2.8, 4.2, 6, 6.1];
 const chords = changes.map(
   (start, i) =>
@@ -82,4 +90,51 @@ it("uses acoustic timing inside a held vowel and preserves the source events", (
   ).toContain("r[F#m7/C#]ain!");
   word.letters[1].score = 0.01;
   expect(layout(data)[0].rows[0].cells[1].estimated).toBe(true);
+});
+
+it("keeps brief pickups with the next lyric in print and on screen without changing the attack", () => {
+  const chord = { ...a.chords[1], start: 0.88, end: 2, symbol: "F/G" };
+  const data = { ...a, words: [a.words[0]], chords: [chord] };
+  const row = layout(data)[0].rows[0];
+  expect(row.cells[0].word).toBeUndefined();
+  const printed = displayCells(row);
+  expect(printed).toHaveLength(1);
+  expect(printed[0].chord).toBe(chord);
+  expect(printed[0].leadMs).toBe(120);
+  expect(printed[0].word?.start).toBe(1);
+  expect(chord.start).toBe(0.88);
+  expect(
+    exportText(data, "", "", { shift: 0, capo: 0, simple: false }, "txt"),
+  ).toContain("F/G\nunderneath");
+  expect(
+    displayCells({
+      ...row,
+      cells: [
+        { ...row.cells[0], chord: { ...chord, start: 0.5 } },
+        row.cells[1],
+      ],
+    }),
+  ).toHaveLength(2);
+  expect(
+    displayCells({
+      ...row,
+      cells: [row.cells[0], { ...row.cells[1], chord: a.chords[2] }],
+    }),
+  ).toHaveLength(2);
+});
+
+it("assigns line-opening pickups to the phrase they introduce, keeping held-word changes separate", () => {
+  const words = [
+    { ...a.words[0], start: 1, end: 2.1 },
+    { ...a.words[1], line: true, start: 2.45 },
+  ];
+  const chords = [2.08, 2.2].map((start) => ({ ...a.chords[1], start }));
+  const rows = layout({ ...a, words, chords })[0].rows;
+  const left = displayCells(rows[0]).find((c) => c.chord);
+  const right = displayCells(rows[1])[0];
+  expect(left?.word).toBe(words[0]);
+  expect(left?.chord?.start).toBe(2.08);
+  expect(right.word).toBe(words[1]);
+  expect(right.chord?.start).toBe(2.2);
+  expect(right.leadMs).toBe(250);
 });

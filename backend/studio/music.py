@@ -4,7 +4,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import resample_poly
 
-from . import recognizer
+from . import recognizer, arrangement, phrasing
 from .audio import SR
 
 NOTES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
@@ -137,10 +137,14 @@ def detect(mix, harmony=None, bass=None):
 
 
 def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
+    # Silence or a missing stem cannot corroborate the mix. In particular
+    # an empty bass track must not create false disagreement review flags.
+    if harmony is None or bass is None or not np.any(harmony) or not np.any(bass):
+        harmony = bass = None
     chroma = unit(raw)
     bass_pc = unit(low)
     disagreement = np.zeros(len(raw), bool)
-    if harmony is not None:
+    if harmony is not None and bass is not None:
         other, _ = evidence(harmony)
         stem, bottom = evidence(bass)
         blend = unit(other + 0.65 * stem)
@@ -218,19 +222,20 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
     scores = np.column_stack([scores, np.where(silent, 1.3, 0.28)])
     # Viterbi transition cost is lower for clear templates. Strong short events can outweigh it.
     scores[silent, :-1] = 0
-    previous = scores[0].copy()
-    back = np.empty_like(scores, dtype=np.int32)
-    states = np.arange(len(previous))
-    for i in range(1, len(scores)):
-        best = previous.argmax()
-        switch = previous[best] - 1.28 * (1.48 if cosine[i].max() < 0.95 else 1.1)
-        back[i] = np.where(previous >= switch, states, best)
-        previous = scores[i] + np.maximum(previous, switch)
-    path = np.empty(len(raw), int)
-    path[-1] = previous.argmax()
-    for i in range(len(path) - 1, 0, -1):
-        path[i - 1] = back[i, path[i]]
+    cost = 1.28 * np.where(cosine.max(1) < 0.95, 1.48, 1.1)
+    path = arrangement.sequence(scores, cost)
+    pedal = np.full(len(path), -1)
+    original = path.copy()
+    if harmony is not None and bass is not None and duration >= 3:
+        upper = arrangement.register(harmony, 43, 72, RATE, HOP, extend=True)
+        lower = arrangement.register(bass, 28, 54, RATE, HOP)
+        pedal = arrangement.track_pedals(path, lower, upper, VOCAB, DT)
+        arrangement.color_changes(path, pedal, lower, upper, VOCAB, DT)
     inversions = bass_path(path, presence)
+    if np.any(pedal >= 0):
+        roots_by_state = np.array([r for r, q in VOCAB] + [-1])
+        inversion = np.where(pedal == roots_by_state[path], -1, pedal)
+        inversions[pedal >= 0] = inversion[pedal >= 0]
     cuts = np.r_[
         0,
         np.flatnonzero((np.diff(path) != 0) | (np.diff(inversions) != 0)) + 1,
@@ -253,6 +258,8 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
             if inversions[a] >= 0:
                 if inversions[a] != r:
                     bottom = NOTES[inversions[a]]
+            elif np.any(pedal[a:b] == r):
+                bottom = None
             elif (
                 pred != r
                 and (pred - r) % 12 in SHAPES[quality]
@@ -269,6 +276,8 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
                 and low[a:b, idx].mean() > low[a:b, r].mean()
             ):
                 bottom = NOTES[idx]
+            if bottom and quality == "maj7" and (NOTES.index(bottom) - r) % 12 == 11:
+                bottom = "C C# D D# E F F# G G# A A# B".split()[(r - 1) % 12]
             name = root + quality + ("/" + bottom if bottom else "")
             fit = round(float(cosine[a:b, n].mean()), 3)
             # Offer the next two local interpretations for manual correction.
@@ -286,7 +295,10 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
             # disagreement, even if the combined margin looks decisive.
             model_scores = logits[a:b].mean(0)
             review = bool(
-                model_scores.max() - model_scores[n] > 0.5
+                (pedal[a:b] >= 0).any()
+                and bottom is not None
+                or (original[a:b] != n).any()
+                or model_scores.max() - model_scores[n] > 0.5
                 or fit < 0.78
                 or margins[1] - margins[0] < 0.018
                 or disagreement[a:b].mean() > 0.45
@@ -364,20 +376,17 @@ def structure(chroma, words, duration, beats, tempo):
         else "Section 1"
     }
     count = 0 if starts[0] == "Intro" else 1
-    prev = size = 0
+    phrasing.lines(words, beats, tempo)
+    repeats = phrasing.refrains(words, chroma, DT)
+    prev = 0
     for i, w in enumerate(words):
         gap = w["start"] - prev
-        near = any(abs(t - w["start"]) < 0.14 for t in beats)
-        w["line"] = bool(
-            i == 0
-            or gap > 0.55
-            or size >= 46
-            or (size > 23 and (near or gap > 0.2 or words[i - 1]["text"][-1] in ".?!,"))
-        )
-        size = (0 if w["line"] else size) + len(w["text"]) + 1
-        if gap > 3 or (w["line"] and w["start"] - max(starts) > 24):
-            if i and gap > 3:
-                starts[prev + 0.35] = "Instrumental"
+        if gap > 3 and i:
+            starts[prev + 0.35] = "Instrumental"
+        if i in repeats:
+            at = max(0, w["start"] - 0.25)
+            starts[at if i or gap > 3 else 0] = repeats[i]
+        elif gap > 3 or (w["line"] and w["start"] - max(starts) > 23):
             count += 1
             starts[max(0, w["start"] - 0.25)] = f"Section {count}"
         prev = w["end"]
