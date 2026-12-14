@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ChordMap • Evaluation</title>
+<style>
+* { box-sizing:border-box }
+:root { color-scheme:dark; --accent:#80ebcf; --muted:#a3afb1; --line:#293031 }
+body { margin:0 auto; padding:0 clamp(18px,5vw,68px) 80px; max-width:1360px; background:#0a0c0d; color:#eef1f1; font:14px/1.55 system-ui,sans-serif }
+header { display:flex;align-items:center;justify-content:space-between; border-bottom:1px solid var(--line); padding:24px 0; margin-bottom:46px }
+.brand { color:#fff; font-size:18px; letter-spacing:-.7px; font-weight:600 }
+svg { vertical-align:middle; margin-right:8px;color:var(--accent) }
+.eyebrow,header span,table,.stats,p,summary,button { font-family:ui-monospace,'Liberation Mono',monospace }
+header span,.eyebrow { font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--accent) }
+h1,h2 { margin:6px 0 12px; letter-spacing:-.045em; font-weight:500; line-height:1.2; overflow-wrap:anywhere }
+h1 { font-size:clamp(32px,4vw,46px) }
+h2 { font-size:28px }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); margin:32px 0 15px; gap:20px 10px }
+.stats span,th,small,p,summary span,aside { color:var(--muted);font-size:12px;font-weight:400 }
+strong { display:block; font-weight:400; font-size:28px; letter-spacing:-1.5px }
+small { display:block }
+.up,a,button,.score { color:var(--accent) }
+.down { color:#ffa09d }
+.warn { color:#e4bf8b }
+button,a,summary { cursor:pointer }
+button { background:none; border:0;padding:4px 0; font-size:inherit }
+a { text-decoration:none }
+a:hover,button:hover { text-decoration:underline }
+table { width:100%;border-collapse:collapse;font-size:13px;text-align:left;white-space:nowrap }
+th,td { padding:12px 18px 12px 0; border-bottom:1px solid var(--line) }
+th { position:sticky;top:0;background:#0a0c0d; }
+td:first-child { padding-left:3px }
+tr:hover { background:#121617 }
+.scroll { max-height:48vh; overflow:auto }
+article { margin-top:42px; border-top:1px solid var(--line); padding-top:30px;overflow-wrap:anywhere }
+p { margin:4px 0 }
+aside { margin:22px 0; max-width:90ch; font:14px/1.6 system-ui,sans-serif }
+audio { width:100%; margin:18px 0 10px; height:42px; accent-color:var(--accent) }
+summary { padding:12px 0; font-size:13px }
+summary span { float:right }
+details { border-bottom:1px solid var(--line) }
+details:first-of-type { margin-top:12px }
+.back { float:right;font-size:12px }
+</style>
+<header id="top"><div class="brand"><svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true"><path d="M1 10v2m4-6v10M9 3v16M13 7v8M17 1v20M21 6v10M25 9v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>ChordMap</div><span>Local evaluation</span></header>
+<main><!-- report --></main>
+<script>
+document.addEventListener('play', e => {
+  document.querySelectorAll('audio').forEach(player => { if (e.target !== player) player.pause() })
+}, true)
+document.addEventListener('click', e => {
+  const button = e.target.closest('[data-seek]')
+  if (!button) return
+  const player = button.closest('article').querySelector('audio')
+  player.currentTime = Math.max(0, Number(button.dataset.seek) - 1)
+  player.play().catch(() => { button.textContent = 'Check audio file' })
+})
+</script>
+</html>

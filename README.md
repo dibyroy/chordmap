@@ -59,6 +59,20 @@ Set environment variables before launch. Defaults are suitable for CPU.
 
 For CUDA, build the frontend first. In backend, sync the CPU environment, then install a supported CUDA build into that environment, for example `uv pip install --reinstall torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128`. Set CHORDMAP_DEVICE=cuda and start with `uv run --no-sync uvicorn api.main:app --port 3000` to avoid reinstalling CPU wheels. CUDA and MPS are unverified. Revert with `uv sync --frozen`. If downloads fail, check the network and cache, then choose Reanalyze. Keep the model cache when moving offline.
 
+## Evaluate your own recordings
+
+Pair authorized MP3s with Ultimate Guitar printouts or plain text charts. Run from the repository root. PDF input needs Poppler's `pdftotext`.
+
+```sh
+python evaluate.py init
+# Put one MP3 and one chart in each data/eval/dev/<song>/ folder.
+python evaluate.py check
+python evaluate.py run --name baseline
+python evaluate.py view baseline
+```
+
+Open [the local report](http://127.0.0.1:3741/). Try `python evaluate.py demo --name cedar` with `python evaluate.py view cedar` to use the built-in timed example. See the [paired evaluation guide](docs/PAIRED_EVAL.md) for comparing runs, Hindi references, capo settings and a separate test set. Recordings, charts, predictions and reports under `data/eval/` stay out of Git.
+
 ## Development
 
 ```sh

@@ -234,3 +234,6 @@ frontend/out/
 /data/library/
 frontend/test-results/
 frontend/playwright-report/
+
+# Private paired audio, reference charts, analyses and evaluation reports
+/data/eval/
