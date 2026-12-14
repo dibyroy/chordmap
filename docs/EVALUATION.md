@@ -1,6 +1,8 @@
-# Evaluation
+# Earlier evaluations
 
-Measurements from this checkout on a Linux CPU container (2 CPU quota, 8 GiB, cached models, no GPU). Analysis seconds exclude model downloads and include inference, with some concurrent test workloads. Timings will vary. This is a small engineering evaluation.
+For the current recognizer, see [accuracy and reproducibility](ACCURACY.md). The following measurements describe earlier commits. Running the commands here with a newer checkout uses the newer model.
+
+Prior measurements on a Linux CPU container (2 CPU quota, 8 GiB, cached models, no GPU). Analysis seconds exclude model downloads and include inference, with some concurrent test workloads. Timings will vary. This is a small engineering evaluation.
 
 ## Reassessment of the detector
 

@@ -1,11 +1,13 @@
 """Pitch-class evidence, sequence decoding and conservative structural estimates."""
 
 import numpy as np
-from scipy.signal import resample_poly
 from scipy.ndimage import gaussian_filter1d
+from scipy.signal import resample_poly
+
+from . import recognizer
 from .audio import SR
 
-NOTES = "C C# D Eb E F F# G Ab A Bb B".split()
+NOTES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 SHAPES = {
     "": [0, 4, 7],
     "m": [0, 3, 7],
@@ -20,6 +22,11 @@ SHAPES = {
     "6": [0, 4, 7, 9],
     "m6": [0, 3, 7, 9],
     "add9": [0, 2, 4, 7],
+    "m7b5": [0, 3, 6, 10],
+    "9": [0, 2, 4, 7, 10],
+    "m9": [0, 2, 3, 7, 10],
+    "maj9": [0, 2, 4, 7, 11],
+    "dim7": [0, 3, 6, 9],
 }
 VOCAB = [(i, q) for i in range(12) for q in SHAPES]
 RATE, HOP = 11025, 512
@@ -30,7 +37,7 @@ def unit(x):
     return x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1.0e-8)
 
 
-def evidence(signal, *, track_lowest=False):
+def evidence(signal, *, include_notes=False):
     """Sub-bin parabolic peak interpolation, global detuning and low register profile."""
     x = resample_poly(signal, 1, 4)
     win = np.hanning(3200).astype(np.float32)
@@ -59,7 +66,7 @@ def evidence(signal, *, track_lowest=False):
         return gaussian_filter1d(mat, 1.1, axis=0)
 
     result = pool(w), pool(w * np.clip((65 - note) / 16, 0, 1) ** 2)
-    if not track_lowest:
+    if not include_notes:
         return result
     # Track the lowest salient spectral peak independently from pitch-class
     # energy, which includes upper octaves of the same pitch.
@@ -73,7 +80,11 @@ def evidence(signal, *, track_lowest=False):
     lowest = np.full(len(windows), 127)
     np.minimum.at(lowest, index[strong], np.round(note[strong] - offset).astype(int))
     presence = np.eye(12)[lowest % 12] * (lowest < 127)[:, None]
-    return *result, presence
+    midi = np.zeros((len(windows), 72), np.float32)
+    np.add.at(
+        midi, (index, np.clip(np.round(note - offset).astype(int) - 24, 0, 71)), w
+    )
+    return *result, presence, gaussian_filter1d(midi, 1.1, axis=0)
 
 
 def bass_path(path, presence):
@@ -121,7 +132,11 @@ def key(profile):
 
 
 def detect(mix, harmony=None, bass=None):
-    raw, low, presence = evidence(mix, track_lowest=True)
+    raw, low, presence, midi = evidence(mix, include_notes=True)
+    return decode_chords(raw, low, presence, midi, len(mix) / SR, harmony, bass)
+
+
+def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
     chroma = unit(raw)
     bass_pc = unit(low)
     disagreement = np.zeros(len(raw), bool)
@@ -133,6 +148,19 @@ def detect(mix, harmony=None, bass=None):
         weight = np.where(disagreement, 0.28, 0.72)[:, None]
         chroma = unit((1 - weight) * chroma + weight * blend)
         bass_pc = unit(0.35 * bass_pc + 0.65 * unit(bottom))
+    # Suppress the broadband floor of saturated recordings and stationary
+    # pitches that persist despite harmonic motion (pedal tones or drones).
+    chroma = unit(
+        np.maximum(0, chroma - 0.85 * np.percentile(chroma, 15, axis=1, keepdims=True))
+    )
+    floor = np.percentile(chroma, 10, axis=0)
+    drone = floor > 0.22
+    if (
+        len(chroma) * DT > 6
+        and 0 < drone.sum() <= 2
+        and np.max(chroma.std(axis=0)) > 0.15
+    ):
+        chroma = unit(np.maximum(0, chroma - 0.9 * floor * drone))
     # Pool a little surrounding context for thin arpeggios. Preserve attacks.
     chroma = unit(0.65 * chroma + 0.35 * gaussian_filter1d(chroma, 5, axis=0))
     templates = np.zeros((len(VOCAB), 12))
@@ -147,6 +175,8 @@ def detect(mix, harmony=None, bass=None):
             if q
             else 0
         )
+        if len(SHAPES[q]) > 4:
+            penalty[-1] = 0.091
         if q == "5":
             penalty[-1] = 0.062
         if q == "maj7":
@@ -162,26 +192,44 @@ def detect(mix, harmony=None, bass=None):
         + 0.055 * bass_pc[:, roots]
         + 0.018 * (unit(context) @ unit(templates).T)
     )
+    logits, bass_logits = recognizer.predict(midi, presence)
+    acoustic = logits - logits.max(axis=1, keepdims=True)
+    constraint = np.clip((0.985 - cosine.max(1, keepdims=True)) / 0.065, 0, 1)
+    # Avoid splicing a learned context across a fast change. Both sides of
+    # the candidate must have similar pitch content for the net to dominate.
+    local = unit(raw)
+    edges = np.pad(local, ((5, 5), (0, 0)), mode="edge")
+    stable = (edges[10:] * edges[:-10]).sum(1)
+    constraint *= np.clip((stable[:, None] - 0.5) * 2, 0, 1)
+    density = (unit(raw) > 0.14).sum(1)
+    constraint *= np.clip((9 - gaussian_filter1d(density.astype(float), 6)) / 3, 0, 1)[
+        :, None
+    ]
+    scores = (
+        scores
+        - scores.max(axis=1, keepdims=True)
+        + 0.036 * constraint * np.maximum(acoustic, -8)
+    )
+    scores += 0.9
     energy = raw.max(1)
     silent = (energy < max(0.0005, np.percentile(energy, 90) * 0.025)) | (
         cosine.max(1) < 0.59
     )
     scores = np.column_stack([scores, np.where(silent, 1.3, 0.28)])
-    # Viterbi with a uniform cost per change. Strong short events can outweigh it.
+    # Viterbi transition cost is lower for clear templates. Strong short events can outweigh it.
     scores[silent, :-1] = 0
     previous = scores[0].copy()
     back = np.empty_like(scores, dtype=np.int32)
     states = np.arange(len(previous))
     for i in range(1, len(scores)):
         best = previous.argmax()
-        switch = previous[best] - (1.48 if cosine[i].max() < 0.95 else 1.1)
+        switch = previous[best] - 1.28 * (1.48 if cosine[i].max() < 0.95 else 1.1)
         back[i] = np.where(previous >= switch, states, best)
         previous = scores[i] + np.maximum(previous, switch)
     path = np.empty(len(raw), int)
     path[-1] = previous.argmax()
     for i in range(len(path) - 1, 0, -1):
         path[i - 1] = back[i, path[i]]
-    duration = len(mix) / SR
     inversions = bass_path(path, presence)
     cuts = np.r_[
         0,
@@ -193,17 +241,28 @@ def detect(mix, harmony=None, bass=None):
         n = path[a]
         root = quality = bottom = fit = None
         name = "N.C."
+        alternatives = []
         review = False
         if n < len(VOCAB):
             r, quality = VOCAB[n]
             root = NOTES[r]
             base = bass_pc[a:b].mean(0)
+            pooled = bass_logits[a:b].mean(0)
+            pred = int(pooled.argmax())
             idx = int(base.argmax())
             if inversions[a] >= 0:
                 if inversions[a] != r:
                     bottom = NOTES[inversions[a]]
             elif (
-                idx != r
+                pred != r
+                and (pred - r) % 12 in SHAPES[quality]
+                and pooled[pred] - pooled[r] > 1.2
+                and base[pred] > 0.25
+            ):
+                bottom = NOTES[pred]
+            elif (
+                pred == idx
+                and idx != r
                 and base[idx] > 0.68
                 and base[idx] > base[r] * 1.5
                 and (idx - r) % 12 in SHAPES[quality]
@@ -212,15 +271,30 @@ def detect(mix, harmony=None, bass=None):
                 bottom = NOTES[idx]
             name = root + quality + ("/" + bottom if bottom else "")
             fit = round(float(cosine[a:b, n].mean()), 3)
-            margins = np.partition(scores[a:b].mean(0), -2)[-2:]
+            # Offer the next two local interpretations for manual correction.
+            # This never changes the chosen sequence or any event time.
+            local_scores = scores[a:b].mean(0)
+            for candidate in np.argsort(-local_scores[:-1])[:3]:
+                note, kind = VOCAB[candidate]
+                symbol = NOTES[note] + kind
+                if symbol != name:
+                    alternatives.append(symbol)
+                    if len(alternatives) == 2:
+                        break
+            margins = np.partition(local_scores, -2)[-2:]
+            # Template and network scales differ. Also flag a clear acoustic
+            # disagreement, even if the combined margin looks decisive.
+            model_scores = logits[a:b].mean(0)
             review = bool(
-                fit < 0.78
+                model_scores.max() - model_scores[n] > 0.5
+                or fit < 0.78
                 or margins[1] - margins[0] < 0.018
                 or disagreement[a:b].mean() > 0.45
             )
         events.append(
             dict(
                 symbol=name,
+                alternatives=alternatives,
                 root=root,
                 quality=quality,
                 bass=bottom,

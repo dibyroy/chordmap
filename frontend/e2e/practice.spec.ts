@@ -24,6 +24,24 @@ test("practice an analyzed recording, edit, undo, transpose and export", async (
   await page.locator(".chord").nth(1).click();
   await expect(page.locator(".diagram svg[role=img]")).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const originalChord = page.locator(".chord").nth(1);
+  const start = await originalChord.getAttribute("data-start");
+  const before = await originalChord.innerText();
+  await originalChord.click();
+  const matches = page.getByRole("group", { name: "Other chord matches" });
+  await expect(matches.locator("button")).toHaveCount(2);
+  const choice = matches.locator("button").first();
+  const suggested = await choice.innerText();
+  expect(suggested).not.toBe(before);
+  await choice.click();
+  await expect(page.getByLabel("Chord", { exact: true })).toHaveValue(
+    suggested,
+  );
+  await page.getByText("Apply", { exact: true }).click();
+  await expect(originalChord).toHaveText(suggested);
+  await expect(originalChord).toHaveAttribute("data-start", start!);
+  await page.getByLabel("Undo").click();
+  await expect(originalChord).toHaveText(before);
   await word.click();
   await page.getByLabel("Word", { exact: true }).fill("Sustained");
   await page.getByText("Apply", { exact: true }).click();
@@ -94,13 +112,11 @@ test("practice an analyzed recording, edit, undo, transpose and export", async (
 });
 test("reject malformed audio", async ({ page }) => {
   await page.goto("/");
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "broken.mp3",
-      mimeType: "audio/mpeg",
-      buffer: Buffer.from("text"),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "broken.mp3",
+    mimeType: "audio/mpeg",
+    buffer: Buffer.from("text"),
+  });
   await expect(page.getByRole("alert")).toContainText("readable");
 });
 
@@ -142,6 +158,11 @@ test("upload a new MP3 through the worker, cache, retry and delete it", async ({
   const entry = await (await request.get("/api/songs/" + id)).json();
   expect(entry.analysis.words.length).toBeGreaterThan(5);
   expect(entry.analysis.chords.length).toBeGreaterThan(1);
+  expect(
+    entry.analysis.chords.some(
+      (c: { alternatives: string[] }) => c.alternatives.length === 2,
+    ),
+  ).toBe(true);
   console.log(
     "Audio test",
     entry.analysis.words.length,

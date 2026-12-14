@@ -902,6 +902,17 @@ section {
   gap: 6px;
   margin-top: 12px;
 }
+.panel .matches {
+  margin: 0 0 14px;
+  flex-wrap: wrap;
+}
+.panel .matches small {
+  margin: 0 auto 0 0;
+}
+.matches button {
+  height: 30px;
+  padding: 0 9px;
+}
 .panel input,
 .panel textarea {
   border: 1px solid var(--line);

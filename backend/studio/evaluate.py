@@ -15,7 +15,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from .audio import SR, decode
-from .music import detect, NOTES
+from .music import NOTES, detect
 from .run import analyze
 
 
@@ -143,6 +143,32 @@ def voice_metrics(words, ref, chords, truth):
     )
 
 
+def reference(annotations):
+    truth = []
+    for d in annotations["data"]:
+        import mir_eval
+
+        root, quality, extras, inversion = mir_eval.chord.split(d["value"])
+        pc = mir_eval.chord.pitch_class_to_semitone(root)
+        quality = {"maj": "", "min": "m", "min7": "m7", "maj6": "6"}.get(
+            quality, quality
+        )
+        value = NOTES[pc] + quality
+        if value == NOTES[pc] and extras == {"1", "5"}:
+            value += "5"
+            extras = set()
+        if extras:
+            value += "(" + ",".join(sorted(extras)) + ")"
+        if inversion != "1":
+            value += (
+                "/"
+                + NOTES[(pc + mir_eval.chord.scale_degree_to_semitone(inversion)) % 12]
+            )
+        if not truth or value != truth[-1][1]:
+            truth.append((d["time"], value))
+    return truth
+
+
 def guitar(mic, annotations, holdout, extra=False):
     with (
         ZipFile(mic) as audio,
@@ -180,31 +206,7 @@ def guitar(mic, annotations, holdout, extra=False):
             annotations = [a for a in data["annotations"] if a["namespace"] == "chord"][
                 -1
             ]
-            truth = []
-            for d in annotations["data"]:
-                import mir_eval
-
-                root, quality, extras, inversion = mir_eval.chord.split(d["value"])
-                pc = mir_eval.chord.pitch_class_to_semitone(root)
-                quality = {"maj": "", "min": "m", "min7": "m7", "maj6": "6"}.get(
-                    quality, quality
-                )
-                value = NOTES[pc] + quality
-                if value == NOTES[pc] and extras == {"1", "5"}:
-                    value += "5"
-                    extras = set()
-                if extras:
-                    value += "(" + ",".join(sorted(extras)) + ")"
-                if inversion != "1":
-                    value += (
-                        "/"
-                        + NOTES[
-                            (pc + mir_eval.chord.scale_degree_to_semitone(inversion))
-                            % 12
-                        ]
-                    )
-                if not truth or value != truth[-1][1]:
-                    truth.append((d["time"], value))
+            truth = reference(annotations)
             mix = decode(path).mean(1)
             events, _ = detect(mix)
             print(stem, truth[:3], compare(events, truth, len(mix) / SR))

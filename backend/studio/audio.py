@@ -16,7 +16,7 @@ LIMIT = 1200
 MODEL = os.getenv("CHORDMAP_MODEL", "small")
 DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
 SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
-CONFIG = f"v8:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
+CONFIG = f"v9:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
 
 
 def ffmpeg(file, *args):

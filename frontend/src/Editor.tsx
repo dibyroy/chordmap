@@ -267,9 +267,14 @@ export function Editor({
         });
       }
       b.chords.sort((x, y) => x.start - y.start);
-      b.chords.forEach(
-        (x, i) => (x.end = b.chords[i + 1]?.start ?? a.duration),
-      );
+      b.chords.forEach((x, i) => {
+        const end = b.chords[i + 1]?.start ?? a.duration;
+        if (x.end !== end) {
+          x.alternatives = [];
+          x.fit = null;
+        }
+        x.end = end;
+      });
     }
     save(b);
   }
@@ -296,6 +301,25 @@ export function Editor({
           onChange={(e) => change(e.target.value)}
         />
       </label>
+      {chord?.alternatives?.length && +start === chord.start ? (
+        <div
+          className="tools matches"
+          role="group"
+          aria-label="Other chord matches"
+        >
+          <small>Other matches</small>
+          {chord.alternatives.map((symbol) => (
+            <button
+              key={symbol}
+              className="outline"
+              aria-pressed={symbol === value}
+              onClick={() => change(symbol)}
+            >
+              {symbol}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {!section && (
         <>
           <div className="tools">
@@ -335,9 +359,11 @@ export function Editor({
                 : ""}
             </small>
           )}
-          {chord?.fit != null && (
-            <small>Template similarity {chord.fit.toFixed(2)}</small>
-          )}
+          {chord?.fit != null &&
+            value === chord.symbol &&
+            +start === chord.start && (
+              <small>Template similarity {chord.fit.toFixed(2)}</small>
+            )}
         </>
       )}
       {error && <p className="danger">{error}</p>}

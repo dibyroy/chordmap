@@ -29,6 +29,7 @@ class Chord(Point):
     bass: str | None
     fit: float | None = None
     review: bool
+    alternatives: list[str] = Field(default_factory=list, max_length=2)
 
 
 class Section(Point):

@@ -44,6 +44,11 @@ it("keeps slash bass and extensions reversible", () => {
   expect(shape("F#m7/C#", { shift: 3, capo: 1, simple: false })).toEqual(
     "G#m7/D#",
   );
+  expect(shape("Bm7b5/F", { shift: 1, capo: 0, simple: false })).toBe(
+    "Cm7b5/F#",
+  );
+  expect(shape("Bm7b5/F", { shift: 1, capo: 0, simple: true })).toBe("Cdim");
+  expect(shape("Gdim7", { shift: 0, capo: 0, simple: true })).toBe("Gdim");
   expect(shape("Am9", { shift: 0, capo: 0, simple: true })).toBe("Am");
   expect(shape("N.C.", { shift: 3, capo: 2, simple: false })).toBe("N.C.");
 });

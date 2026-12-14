@@ -18,6 +18,7 @@ export interface Chord {
   bass: string | null;
   fit: number | null;
   review: boolean;
+  alternatives?: string[];
 }
 export interface Section {
   name: string;
@@ -79,7 +80,8 @@ export function shape(symbol: string, view: View) {
   const d = view.shift - view.capo;
   let q = p.quality;
   if (view.simple) {
-    if (/^m(?!aj|inor)/.test(q)) q = "m";
+    if (/^(m7b5|dim7|ø7?)$/.test(q)) q = "dim";
+    else if (/^m(?!aj)/.test(q)) q = "m";
     else if (/^(maj|add|6)/.test(q)) q = "";
     else if (/^(9|11|13)/.test(q)) q = "7";
   }

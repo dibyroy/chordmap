@@ -2,6 +2,8 @@
 
 Upload a recording and practice from an editable, time-synced chord sheet. The app runs on your computer. No account, API key or paid model service is needed.
 
+The local chord recognizer combines a small trained model with harmonic templates, bass tracking and a sequence decoder. On 62 reserved GuitarSet performances, exact chord matches improved from 34.08% to 38.47% and correct roots from 72.13% to 76.76%. Full labels often need correction. See [accuracy and testing](docs/ACCURACY.md) for results by style, failure cases and reproduction commands.
+
 ## Run
 
 Install **Python 3.11 or 3.12**, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 22.12+ with npm, and [FFmpeg](https://ffmpeg.org/download.html) with ffprobe and libmp3lame on PATH. From this checkout run
@@ -19,7 +21,9 @@ Allow several GB of free disk and at least 8 GB of RAM for short CPU jobs. First
 - Start with one of three bundled recordings or drop an authorized MP3, FLAC, WAV or M4A onto the upload area. Limits are 20 minutes and 300 MB. Large recordings use much more memory. Jobs run one at a time. The library remains available during analysis.
 - Click words or chords to seek. A chord opens guitar shapes. Use Space with focus on the page, the waveform, speed control and loop buttons to practice. Section names seek to the section. A dash in an instrumental row means sustain. If meter is unclear, bars group four detected beats for readability.
 - Transpose changes the chart. Capo subtracts semitones from those shapes. Neither changes the recording. Review marks ambiguous template matches, low ASR probabilities and estimated timings. A similarity of 0.9 is **not** a 90% correctness guarantee.
-- Edit works on the original sounding chords. Select a word, section or chord, or seek to a gap and add lyrics or a chord. Apply saves locally. Preview plays from just before the proposed time. Changing a line's word count evenly estimates new timings within that line. Undo/redo lasts for the current session. Restore reloads machine analysis. Reanalyzing successfully replaces the previous analysis and edits.
+- Edit works on the original sounding chords. Select a detected chord to see two other local matches. Choose one to fill the chord field, listen to the original with Preview, then Apply. The suggestions keep the detected timestamp. Changing the timing invalidates those suggestions.
+- Select a word, section or chord, or seek to a gap and add lyrics or a chord. Apply saves locally. Preview plays from just before the proposed time. Changing a line's word count evenly estimates new timings within that line. Undo/redo lasts for the current session. Restore reloads machine analysis.
+- New uploads use the new model automatically. To update a saved song choose Reanalyze. Export any corrections first because a successful reanalysis replaces the previous analysis and edits.
 - Export text, ChordPro, JSON, enhanced LRC or use Print / PDF and select Save as PDF. JSON contains the current canonical analysis and separate display settings. LRC players vary in support for word tags. Text alignment assumes a Unicode-aware monospace viewer.
 - Use recordings you have permission to analyze. Keep copyrighted audio and lyrics for authorized use only.
 
