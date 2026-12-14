@@ -148,6 +148,13 @@ test("upload a new MP3 through the worker, cache, retry and delete it", async ({
   await expect(page.locator(".progress")).toBeVisible();
   await page.getByText("Cancel", { exact: true }).click();
   await page.getByText("Try again", { exact: true }).click();
+  await expect(page.locator(".progress .signal")).toBeVisible();
+  await expect(page.locator(".phases [aria-current]")).toHaveCount(1);
+  await expect(page.locator(".forming canvas.signal")).toBeVisible({
+    timeout: 500000,
+  });
+  await expect(page.locator(".forming")).toHaveCount(0);
+
   await expect(page.locator(".lyric").first()).toBeVisible({ timeout: 500000 });
   await expect(page.locator(".chord").first()).toBeVisible();
   const id = page.url().split("#")[1];
@@ -155,6 +162,7 @@ test("upload a new MP3 through the worker, cache, retry and delete it", async ({
   await page.locator("input[type=file]").setInputFiles(file);
   await expect(page.locator(".sheet")).toBeVisible();
   expect(page.url()).toContain(id);
+  await expect(page.locator(".forming")).toHaveCount(0);
   const entry = await (await request.get("/api/songs/" + id)).json();
   expect(entry.analysis.words.length).toBeGreaterThan(5);
   expect(entry.analysis.chords.length).toBeGreaterThan(1);
@@ -171,4 +179,61 @@ test("upload a new MP3 through the worker, cache, retry and delete it", async ({
     entry.analysis.warnings,
   );
   expect((await request.delete("/api/songs/" + id)).ok()).toBeTruthy();
+});
+
+test("starts dark, preserves a light theme choice and respects reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.goto("/");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  const signal = page.locator(".hero canvas");
+  await expect(signal).toBeVisible();
+  const capture = () =>
+    signal.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await expect
+    .poll(() => signal.evaluate((c: HTMLCanvasElement) => c.width))
+    .toBeGreaterThan(320);
+  const still = await capture();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  expect(await capture()).toEqual(still);
+  await page.getByLabel("Switch theme").click();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  expect(await capture()).not.toEqual(still);
+  await page.reload();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await page.locator(".entry a").first().click();
+  await expect(page.locator(".lyric").first()).toBeVisible();
+  await expect(page.locator(".forming")).toHaveCount(0);
+});
+
+test("keeps the library and practice tools within a phone viewport", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto("/");
+  await expect(page.locator(".entry a").first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Upload audio" }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.locator(".entry a").first().click();
+  await expect(page.locator(".lyric").first()).toBeVisible();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.locator(".notice").first()).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator(".chord").nth(1).click();
+  await expect(page.locator(".editor")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
 });

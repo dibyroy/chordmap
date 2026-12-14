@@ -49,7 +49,9 @@ export function Practice({ song, original, more, report }: Props) {
   const [shift, transpose] = useState(0),
     [capo, fret] = useState(0),
     [simple, simplify] = useState(false),
-    [size, font] = useState(19);
+    [size, font] = useState(() =>
+      matchMedia("(max-width: 590px)").matches ? 17 : 19,
+    );
   const [review, inspect] = useState(false),
     [edit, mode] = useState(false),
     [selection, select] = useState<Selection>(),
@@ -291,7 +293,7 @@ export function Practice({ song, original, more, report }: Props) {
             {song.artist && <strong>{song.artist}</strong>}
             <span>
               <Music2 />
-              Recording in {a.key || "—"}
+              <span className="keyLabel">Recording in</span> {a.key || "—"}
             </span>
             <span>
               <Timer />
@@ -302,9 +304,14 @@ export function Practice({ song, original, more, report }: Props) {
         </div>
         <div className="grow" />
         <div className="relative">
-          <button className="outline" onClick={() => menu(!exports)}>
+          <button
+            className="outline export"
+            aria-label="Export"
+            aria-expanded={exports}
+            onClick={() => menu(!exports)}
+          >
             <Download />
-            Export
+            <span>Export</span>
             <ChevronDown />
           </button>
           {exports && (
@@ -374,7 +381,12 @@ export function Practice({ song, original, more, report }: Props) {
             ))}
           </select>
         </label>
-        <button aria-pressed={review} onClick={() => inspect(!review)}>
+        <button
+          className={a.warnings.length ? "warning" : undefined}
+          title={a.warnings.length ? "See analysis warnings" : undefined}
+          aria-pressed={review}
+          onClick={() => inspect(!review)}
+        >
           <ScanEye /> Review
         </button>
         <button
@@ -440,12 +452,13 @@ export function Practice({ song, original, more, report }: Props) {
           inspect timing.
         </p>
       )}
-      {a.warnings.map((msg, i) => (
-        <p key={i} className="notice">
-          <TriangleAlert />
-          {msg}
-        </p>
-      ))}
+      {(review || a.warnings.some((msg) => /failed|disabled/i.test(msg))) &&
+        a.warnings.map((msg, i) => (
+          <p key={i} className="notice">
+            <TriangleAlert />
+            {msg}
+          </p>
+        ))}
       <div className="reading">
         <div className="sheet" style={{ fontSize: size }}>
           {sheet.map(({ section, rows }, i) => (
@@ -464,7 +477,7 @@ export function Practice({ song, original, more, report }: Props) {
                   <Repeat2 />
                 </button>
               </div>
-              {rows.map(renderRow)}
+              <div className="lines">{rows.map(renderRow)}</div>
             </section>
           ))}
         </div>

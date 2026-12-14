@@ -46,6 +46,7 @@ export type Song = {
   title: string;
   artist: string | null;
   sample: string | null;
+  peaks?: number[];
   duration: number;
   artwork: number;
   added: number;

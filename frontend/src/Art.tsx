@@ -164,41 +164,22 @@ export function Album({ song }: { song: Song }) {
     </span>
   );
 }
-export function HeroArt() {
+
+export function Trace({ peaks }: { peaks: number[] }) {
+  const path = peaks
+    .map((peak, i) => {
+      const height = Math.max(1, peak * 27);
+      return `M${1 + i * 3} ${15 - height / 2}v${height}`;
+    })
+    .join(" ");
   return (
-    <div className="art" aria-hidden>
-      <svg className="waves" viewBox="0 0 760 360" preserveAspectRatio="none">
-        {Array.from({ length: 33 }, (_, i) => (
-          <path
-            key={i}
-            d={
-              "M0 " +
-              (180 + i * 2.8) +
-              " C180 " +
-              (180 + i * 2.8) +
-              " 180 " +
-              (330 - i * 5) +
-              " 300 " +
-              (246 - i * 4) +
-              " S540 " +
-              (315 + i * 3) +
-              " 780 " +
-              (50 + i * 4)
-            }
-            fill="none"
-            stroke="currentColor"
-            strokeWidth=".85"
-          />
-        ))}
-      </svg>
-      <div className="record">
-        <div className="label">
-          <div />
-        </div>
-      </div>
-      <div className="sleeve">
-        <Landscape name="solar" />
-      </div>
-    </div>
+    <svg aria-hidden="true" viewBox="0 0 192 30">
+      <path
+        d={path}
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }

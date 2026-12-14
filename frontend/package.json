@@ -10,21 +10,21 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@tombatossals/chords-db": "^0.5.1",
+    "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "lucide-react": "^0.511.0",
-    "@fontsource-variable/dm-sans": "^5.2.5",
-    "@fontsource-variable/manrope": "^5.2.5",
-    "@tombatossals/chords-db": "^0.5.1",
     "string-width": "^7.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.52",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "vite": "^7",
+    "prettier": "^3",
     "typescript": "~5.8.3",
-    "vitest": "^4",
-    "@playwright/test": "^1.52",
-    "prettier": "^3"
+    "vite": "^7",
+    "vitest": "^4"
   }
 }

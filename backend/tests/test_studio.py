@@ -63,6 +63,10 @@ def test_library(tmp_path, monkeypatch):
         original = c.get(route).json()["analysis"]
         score = Analysis.model_validate(original)
         assert score.words and score.chords and score.beats
+        assert items[0]["peaks"] == [
+            max(score.waveform[i : i + 10]) for i in range(0, len(score.waveform), 10)
+        ]
+        assert "analysis" not in items[0]
         score.words[0].text = "नमस्ते"
         response = c.patch(
             route, json={"score": score.model_dump(), "title": "New title"}

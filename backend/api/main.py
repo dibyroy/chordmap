@@ -109,6 +109,9 @@ def public(row, detail=False):
     if original:
         analysis = json.loads(original)
         row.update(key=analysis["key"], tempo=analysis["tempo"])
+        # Use the same peaks as the practice player for library previews.
+        peaks = analysis["waveform"]
+        row["peaks"] = [max(peaks[i : i + 10]) for i in range(0, len(peaks), 10)]
         if detail:
             row["analysis"] = {**analysis, **json.loads(edits or "{}")}
     return row

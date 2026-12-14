@@ -1,9 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script>
+      try {
+        if (localStorage.getItem("chordmap.theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch {
+        // Private browsing may block storage.
+      }
+      document.documentElement.style.backgroundColor =
+        document.documentElement.dataset.theme === "dark"
+          ? "#0b0c0e"
+          : "#f9faf9";
+    </script>
     <title>ChordMap — Song library</title>
   </head>
   <body style="margin: 0">

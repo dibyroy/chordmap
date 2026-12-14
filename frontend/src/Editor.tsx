@@ -95,7 +95,7 @@ export function Diagram({
                     <circle cy={15 + d * 29} r="10" fill="var(--accent)" />
                     <text
                       textAnchor="middle"
-                      style={{ fill: "white" }}
+                      style={{ fill: "var(--contrast)" }}
                       y={19 + d * 29}
                     >
                       {f.fingers[i] || ""}

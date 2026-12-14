@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AudioLines,
   Upload,
-  HardDrive,
   Moon,
   Sun,
   Search,
   ArrowDownWideNarrow,
+  ChevronDown,
   Ellipsis,
   Play,
   Music2,
@@ -19,15 +18,15 @@ import {
   RefreshCw,
   Check,
   ChevronLeft,
-  Library,
   TriangleAlert,
 } from "lucide-react";
-import "@fontsource-variable/dm-sans";
-import "@fontsource-variable/manrope";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./style.css";
 import { Song, clock } from "./score";
-import { HeroArt, Album } from "./Art";
-import { Practice } from "./Practice";
+import { Album, Trace } from "./Art";
+import { Signal, Registration } from "./Signal";
+import { Session } from "./Session";
 
 export async function api(path = "", method = "GET", body?: FormData | object) {
   const response = await fetch("/api/songs" + path, {
@@ -51,7 +50,9 @@ function App() {
     [search, query] = useState(""),
     [sort, order] = useState("Recently added"),
     [menu, show] = useState(""),
-    [dark, theme] = useState(localStorage.theme === "dark"),
+    [dark, theme] = useState(
+      document.documentElement.dataset.theme !== "light",
+    ),
     [error, report] = useState(""),
     [drag, drop] = useState(false),
     [busy, work] = useState(false),
@@ -94,7 +95,7 @@ function App() {
   }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.theme = dark ? "dark" : "light";
+    document.documentElement.style.removeProperty("background-color");
   }, [dark]);
   useEffect(() => {
     document.title = (active?.title || "Song library") + " · ChordMap";
@@ -226,9 +227,7 @@ function App() {
       <header>
         <div className="wrap head">
           <a className="brand" href="#">
-            <span>
-              <AudioLines strokeWidth={2.6} />
-            </span>
+            <img width="32" height="32" src="/mark.svg" alt="" />
             ChordMap
           </a>
           {active && (
@@ -239,13 +238,20 @@ function App() {
           )}
           <div className="grow" />
           <span className="local">
-            <HardDrive />
-            Local storage
+            <i /> Local mode
           </span>
           <button
             className="icon"
             aria-label="Switch theme"
-            onClick={() => theme(!dark)}
+            title={dark ? "Use light theme" : "Use dark theme"}
+            onClick={() => {
+              theme(!dark);
+              try {
+                localStorage.setItem("chordmap.theme", dark ? "light" : "dark");
+              } catch {
+                // Still switch for this visit if preferences cannot be saved.
+              }
+            }}
           >
             {dark ? <Sun /> : <Moon />}
           </button>
@@ -325,14 +331,14 @@ function App() {
               upload(e.dataTransfer.files[0]);
             }}
           >
-            <HeroArt />
+            <Registration />
+            <div className="scope">
+              <Signal />
+            </div>
             <div className="intro">
               <h1>
-                Turn songs into
-                <br />
-                chord sheets<span>.</span>
+                {drag ? "Drop to transcribe" : "Turn audio into a chord sheet"}
               </h1>
-              <p>Get chords and lyrics synced to your recording.</p>
               <div className="choose">
                 <button
                   className="primary"
@@ -340,7 +346,7 @@ function App() {
                   onClick={() => picker.current?.click()}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <Upload />}
-                  {busy ? "Uploading…" : "Upload song"}
+                  {busy ? "Uploading…" : "Upload audio"}
                 </button>
                 <span>or drag and drop</span>
               </div>
@@ -354,12 +360,14 @@ function App() {
                   e.target.value = "";
                 }}
               />
-              <small>MP3, WAV, M4A, FLAC</small>
+              <small>MP3 · WAV · FLAC · M4A</small>
             </div>
           </div>
           <div className="tools">
-            <h2>Song library</h2>
-            <span className="count">{songs.length}</span>
+            <h2>Library</h2>
+            <span className="count">
+              {String(songs.length).padStart(2, "0")}
+            </span>
             <div className="grow" />
             <label className="search">
               <Search />
@@ -378,6 +386,7 @@ function App() {
               >
                 <ArrowDownWideNarrow />
                 <span>{sort}</span>
+                <ChevronDown />
               </button>
               {menu === "sort" && (
                 <div className="menu">
@@ -393,11 +402,11 @@ function App() {
           </div>
           <div className="table">
             <div className="grid labels">
-              <span>Song</span>
+              <span>Track</span>
+              <span className="preview" />
               <span>Key</span>
               <span>Tempo</span>
               <span>Duration</span>
-              <span>Added</span>
               <span />
             </div>
             {visible.map((s) => (
@@ -415,6 +424,9 @@ function App() {
                       <small>{s.artist || "Unknown artist"}</small>
                     </div>
                   </div>
+                  <span className="preview">
+                    {s.peaks && <Trace peaks={s.peaks} />}
+                  </span>
                   {s.status === "ready" ? (
                     <>
                       <span>
@@ -431,18 +443,17 @@ function App() {
                       ) : (
                         <TriangleAlert />
                       )}
-                      {s.status === "running" ? s.stage : s.status}
+                      {s.status === "running" ? (
+                        <>
+                          <span className="statusStage">{s.stage}</span>
+                          <span className="statusShort">Analyzing</span>
+                        </>
+                      ) : (
+                        s.status
+                      )}
                     </span>
                   )}
                   <span>{clock(s.duration)}</span>
-                  <span>
-                    {s.sample
-                      ? "Sample"
-                      : new Date(s.added * 1000).toLocaleDateString(undefined, {
-                          month: "short",
-                          day: "numeric",
-                        })}
-                  </span>
                 </a>
                 {options(s)}
               </div>
@@ -457,45 +468,14 @@ function App() {
             )}
           </div>
         </main>
-      ) : active.status === "ready" && active.analysis ? (
-        <Practice
+      ) : (
+        <Session
           key={active.id}
           song={active}
-          original={active.analysis}
+          action={action}
           more={options(active)}
           report={report}
         />
-      ) : (
-        <main className="wrap progress">
-          <Album song={active} />
-          <h2>{active.title}</h2>
-          <p>{active.artist}</p>
-          <h3>
-            {active.status === "running" ? (
-              <LoaderCircle className="spin" />
-            ) : (
-              <TriangleAlert />
-            )}
-            {active.stage}
-          </h3>
-          {active.status === "running" && (
-            <p>You can browse your library while analysis runs.</p>
-          )}
-          <div className="tools">
-            <a href="#" className="outline">
-              <Library /> Library
-            </a>
-            <button
-              className="outline"
-              onClick={() =>
-                action(active, active.status === "running" ? "cancel" : "retry")
-              }
-            >
-              {active.status === "running" ? "Cancel" : "Try again"}
-            </button>
-            {options(active)}
-          </div>
-        </main>
       )}
     </>
   );

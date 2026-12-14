@@ -16,6 +16,14 @@ Open [localhost:3000](http://127.0.0.1:3000). The launcher installs frontend dep
 
 Allow several GB of free disk and at least 8 GB of RAM for short CPU jobs. First inference downloads Hybrid Demucs, multilingual faster-whisper small and, for English, wav2vec2 weights (roughly 1.2 GB together). Downloads may take minutes. Audio and words stay on the machine **running the server**. A remote preview uses the remote machine. Do not expose this single-user server to an untrusted network.
 
+## The workspace
+
+ChordMap opens in dark mode. Use the sun or moon in the header to change themes. The new interface remembers explicit choices on this browser. The library and player use waveform peaks from the original audio. The animated field above the upload button is a visual motif.
+
+During processing, the current stage follows the audio worker. When the analysis arrives, the points move into the positions of the detected chords and lyrics. Click, scroll or press a key to skip the transition. The system’s reduced-motion preference keeps the field still and opens the sheet immediately. Opening a saved result is always immediate.
+
+The practice sheet uses Geist Mono, with system fallbacks for other scripts. On small screens, section labels move above the lines. An amber dot next to Review indicates that there are analysis warnings. Choose Review for details. Model failures also appear directly on the sheet.
+
 ## Practice
 
 - Start with one of three bundled recordings or drop an authorized MP3, FLAC, WAV or M4A onto the upload area. Limits are 20 minutes and 300 MB. Large recordings use much more memory. Jobs run one at a time. The library remains available during analysis.
