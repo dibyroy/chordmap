@@ -1,0 +1,331 @@
+"""Local decoding, stem cache and word providers. Times start at decoded sample zero."""
+
+import json
+import os
+import re
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from scipy.signal import resample_poly
+
+SR = 44100
+LIMIT = 1200
+MODEL = os.getenv("CHORDMAP_MODEL", "small")
+DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
+SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
+CONFIG = f"v7:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
+
+
+def ffmpeg(file, *args):
+    return subprocess.check_output(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-format_whitelist",
+            "mp3,wav,flac,mov",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            str(file),
+            *map(str, args),
+        ],
+        stderr=subprocess.PIPE,
+        timeout=180,
+    )
+
+
+def probe(file: Path):
+    try:
+        data = json.loads(
+            subprocess.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-format_whitelist",
+                    "mp3,wav,flac,mov",
+                    "-protocol_whitelist",
+                    "file,pipe",
+                    "-show_format",
+                    "-show_streams",
+                    "-of",
+                    "json",
+                    str(file),
+                ],
+                stderr=subprocess.PIPE,
+                timeout=15,
+            )
+        )
+        fmt = data["format"]
+        stream = next(s for s in data["streams"] if s["codec_type"] == "audio")
+        duration = float(fmt.get("duration", stream.get("duration", 0)))
+        if (
+            fmt["format_name"].split(",")[0] not in ("mp3", "mov", "wav", "flac")
+            or not 0.2 < duration <= LIMIT
+        ):
+            raise ValueError()
+        tags = {k.lower(): v for k, v in fmt.get("tags", {}).items()}
+        return (
+            tags.get("title"),
+            tags.get("artist"),
+            duration,
+            any(s.get("disposition", {}).get("attached_pic") for s in data["streams"]),
+        )
+    except (subprocess.SubprocessError, ValueError, KeyError, StopIteration):
+        raise ValueError(
+            "Choose a readable MP3, WAV, M4A or FLAC up to 20 minutes."
+        ) from None
+
+
+def decode(file):
+    raw = ffmpeg(
+        file, "-map", "0:a:0", "-t", LIMIT, "-ac", 2, "-ar", SR, "-f", "f32le", "pipe:1"
+    )
+    x = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
+    if len(x) < SR // 5 or not np.isfinite(x).all():
+        raise ValueError("Audio could not be decoded.")
+    return x
+
+
+@lru_cache(1)
+def demucs():
+    import torchaudio as ta
+
+    return ta.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.get_model().to(DEVICE).eval()
+
+
+def separate(x, folder, stage):
+    """Overlap and crossfade chunks on the input sample grid, retain four mono stems."""
+    import torch
+
+    cached = folder / "stems.wav"
+    if cached.exists() and sf.info(cached).frames == len(x):
+        return sf.read(cached, dtype="float32")[0].T
+    net = demucs()
+    step, overlap = SR * 9, SR
+    out = np.zeros((4, len(x)), np.float32)
+    with torch.inference_mode():
+        for i in range(0, len(x), step):
+            stage(
+                f"Separating vocals and instruments · {i // step + 1} of {(len(x) + step - 1) // step}"
+            )
+            chunk = torch.tensor(x[i : i + step + overlap].T, device=DEVICE)
+            scale = chunk.mean(0).std().clamp(min=1e-5)
+            padded = torch.nn.functional.pad(
+                chunk / scale, (0, step + overlap - chunk.shape[1])
+            )
+            pred = (
+                (net(padded[None])[0].mean(1) * scale)
+                .cpu()
+                .numpy()[:, : chunk.shape[1]]
+            )
+            if i:
+                n = min(overlap, pred.shape[1])
+                fade = np.linspace(0, 1, n)
+                pred[:, :n] *= fade
+                out[:, i : i + n] *= 1 - fade
+            out[:, i : i + pred.shape[1]] += pred
+    sf.write(folder / "partial.wav", out.T, SR, subtype="FLOAT")
+    (folder / "partial.wav").replace(cached)
+    return out
+
+
+@lru_cache(1)
+def whisper():
+    from faster_whisper import WhisperModel
+
+    cuda = DEVICE == "cuda"
+    local = Path.home() / ".cache" / "chordmap" / MODEL
+    return WhisperModel(
+        str(local) if local.is_dir() else MODEL,
+        device="cuda" if cuda else "cpu",
+        compute_type="float16" if cuda else "int8",
+        cpu_threads=min(os.cpu_count() or 2, 2),
+    )
+
+
+def transcribe(vocals, mix, warnings):
+    def rms(y):
+        return np.sqrt(np.mean(y * y) + 1.0e-12)
+
+    if rms(vocals) < max(1e-5, 0.012 * rms(mix)):
+        warnings.append("Very little vocal energy. Check the mix for missed lyrics.")
+        return [], None
+    signal = resample_poly(vocals, 160, 441)
+    signal /= max(0.001, np.max(abs(signal)))
+    segments, info = whisper().transcribe(
+        signal,
+        task="transcribe",
+        beam_size=5,
+        word_timestamps=True,
+        condition_on_previous_text=False,
+        temperature=0,
+        vad_filter=False,
+        hallucination_silence_threshold=2.0,
+    )
+    words = []
+    for s in segments:
+        a, b = int(s.start * SR), int(s.end * SR)
+        if (
+            b <= a
+            or a >= len(mix)
+            or (s.no_speech_prob > 0.85 and s.avg_logprob < -1)
+            or s.avg_logprob < -1.25
+            or rms(vocals[a:b]) < 0.035 * rms(mix[a:b])
+        ):
+            warnings.append(
+                f"Skipped possible silence or unclear vocals at {int(s.start)}s."
+            )
+            continue
+        tokens = s.words or []
+        if not tokens and s.text.strip():
+            # Preserve observed text if the provider returned only segment times.
+            pieces = s.text.split()
+            end = min(s.end, len(mix) / SR)
+            step = (end - s.start) / len(pieces)
+            words.extend(
+                dict(
+                    text=t,
+                    start=s.start + i * step,
+                    end=s.start + (i + 1) * step,
+                    confidence=None,
+                    alignment="estimated",
+                )
+                for i, t in enumerate(pieces)
+            )
+            continue
+        if (
+            len(tokens) > 12
+            and sum(w.end <= w.start for w in tokens) > 0.3 * len(tokens)
+            and len({w.word.strip().casefold() for w in tokens}) < len(tokens) * 0.25
+        ):
+            warnings.append(
+                f"Unreliable repeated syllables at {int(s.start)}s. Review this passage."
+            )
+            continue
+        for w in tokens:
+            if not w.word.strip() or w.start >= len(mix) / SR:
+                continue
+            words.append(
+                dict(
+                    text=w.word.strip(),
+                    start=float(w.start),
+                    end=min(len(mix) / SR, float(w.end)),
+                    confidence=float(w.probability),
+                    alignment="whisper" if w.end > w.start else "estimated",
+                )
+            )
+    return words, info.language
+
+
+@lru_cache(1)
+def aligner():
+    from torchaudio.pipelines import WAV2VEC2_ASR_BASE_960H as bundle
+
+    return bundle.get_model().eval(), bundle.get_labels()
+
+
+def force_align(words, vocals, language):
+    """Constrained CTC path per short phrase. Keep Whisper times on weak matches."""
+    if language != "en" or not words:
+        return
+    import torch
+    import torchaudio.functional as F
+
+    model, labels = aligner()
+    signal = torch.from_numpy(resample_poly(vocals, 160, 441))
+    i = 0
+    with torch.inference_mode():
+        while i < len(words):
+            j = i + 1
+            while (
+                j < len(words)
+                and words[j]["end"] - words[i]["start"] < 16
+                and words[j]["start"] - words[j - 1]["end"] < 1.2
+            ):
+                j += 1
+            group = words[i:j]
+            left = max(0, group[0]["start"] - 0.65, words[i - 1]["end"] if i else 0)
+            right = min(
+                group[-1]["end"] + 0.65,
+                words[j]["start"] if j < len(words) else len(signal) / 16000,
+            )
+            i = j
+            names = "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE".split()
+            tokens = []
+            for w in group:
+                token = re.sub("[^A-Z0-9']", "", w["text"].upper())
+                tokens.append(
+                    names[int(token)] if len(token) == 1 and token.isdigit() else token
+                )
+            clip = signal[round(left * 16000) : round(right * 16000)]
+            if any(not t or not set(t).issubset(labels) for t in tokens) or len(
+                clip
+            ) < max(3200, 650 * sum(map(len, tokens))):
+                continue
+            emissions = model(torch.nn.functional.layer_norm(clip, clip.shape)[None])[
+                0
+            ].log_softmax(-1)
+            ids = torch.tensor(
+                [[labels.index(c) for c in "".join(tokens)]], dtype=torch.int32
+            )
+            paths, scores = F.forced_align(emissions, ids)
+            spans = F.merge_tokens(paths[0], scores[0].exp())
+            if len(spans) != ids.numel():
+                continue
+            proposals = []
+            k = 0
+            for token, w in zip(tokens, group):
+                part = spans[k : k + len(token)]
+                k += len(token)
+                start = left + part[0].start * 0.02
+                end = left + part[-1].end * 0.02
+                score = float(np.mean([t.score for t in part]))
+                proposals.append((start, end, score))
+            if np.median([p[2] for p in proposals]) > 0.22:
+                for w, (start, end, score) in zip(group, proposals):
+                    w.update(
+                        start=round(start, 3),
+                        end=round(end, 3),
+                        alignment="ctc" if score >= 0.2 else "estimated",
+                    )
+
+
+def refine_attacks(words, vocals):
+    """CTC spikes often mark the vowel. Search back to a clear vocal onset.
+    Only adjust around a real pause, never cross the neighboring word.
+    """
+    hop = SR // 50
+    frames = vocals[: len(vocals) // hop * hop].reshape(-1, hop)
+    level = np.sqrt(np.mean(frames * frames, axis=1))
+    for i, w in enumerate(words):
+        start, end = w["start"], w["end"]
+        left = max(0, start - 0.32, words[i - 1]["end"] if i else 0)
+        a, b, c = round(left * 50), round(start * 50), round(end * 50)
+        if c - b < 2:
+            continue
+        threshold = max(0.0001, 0.055 * np.max(level[b:c]))
+        audible = level > threshold
+        # A spurious early consonant can precede a long silent region.
+        pauses = np.flatnonzero(~audible[a:c]) + a
+        groups = np.split(pauses, np.where(np.diff(pauses) > 1)[0] + 1)
+        for gap in reversed(groups):
+            if len(gap) < 5:
+                continue
+            attack = int(gap[-1]) + 1
+            if attack >= c - 1 or (
+                attack > b + 3 and (len(gap) < 12 or gap[0] > b + 3)
+            ):
+                continue
+            if not audible[attack : attack + 2].all():
+                continue
+            if abs(attack / 50 - start) > 0.035:
+                w["start"] = attack / 50
+                w["alignment"] = "estimated"
+            break

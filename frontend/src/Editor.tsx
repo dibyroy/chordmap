@@ -1,0 +1,358 @@
+import { useState } from "react";
+import { X, Play, Trash2, Check, CornerDownLeft, Merge } from "lucide-react";
+import { Analysis, Chord, Word, Section, Row, parse } from "./score";
+import guitar from "@tombatossals/chords-db/lib/guitar.json";
+
+export function Diagram({
+  symbol,
+  close,
+}: {
+  symbol: string;
+  close: () => void;
+}) {
+  const p = parse(symbol),
+    db: Record<string, typeof guitar.chords.C> = guitar.chords;
+  const [n, choose] = useState(0);
+  if (!p) return null;
+  const alias: Record<string, string> = {
+    Db: "Csharp",
+    "C#": "Csharp",
+    "D#": "Eb",
+    Gb: "Fsharp",
+    "F#": "Fsharp",
+    "G#": "Ab",
+    "A#": "Bb",
+  };
+  const shapes = db[alias[p.root] || p.root] || [];
+  const suffix = p.quality === "m" ? "minor" : p.quality || "major";
+  const exact =
+    !p.quality && p.bass
+      ? shapes.find((s) => s.suffix === "/" + p.bass)
+      : undefined;
+  const opts = (exact || shapes.find((s) => s.suffix === suffix))?.positions,
+    f = opts?.[n];
+  return (
+    <aside className="panel diagram">
+      <button aria-label="Close diagram" className="right icon" onClick={close}>
+        <X />
+      </button>
+      <h2>{symbol}</h2>
+      {f ? (
+        <>
+          {!exact && p.bass && (
+            <small>Base shape · play {p.bass} in the bass</small>
+          )}
+          <svg
+            viewBox="0 0 174 166"
+            role="img"
+            aria-label={"Frets, low to high: " + f.frets.join(" ")}
+          >
+            {f.baseFret > 1 && (
+              <text x="5" y="47">
+                {f.baseFret}fr
+              </text>
+            )}
+            {[0, 1, 2, 3, 4].map((i) => (
+              <path
+                key={i}
+                d={"M30 " + (30 + i * 29) + "h115"}
+                stroke="currentColor"
+                strokeWidth={i === 0 && f.baseFret === 1 ? 4 : 1}
+              />
+            ))}
+            {f.frets.map((d, i) => (
+              <g key={i} transform={"translate(" + (30 + i * 23) + ",0)"}>
+                <path d="M0 30v116" stroke="currentColor" />
+                {d <= 0 ? (
+                  <text textAnchor="middle" y="20">
+                    {d ? "×" : "○"}
+                  </text>
+                ) : (
+                  <>
+                    <circle cy={15 + d * 29} r="10" fill="var(--accent)" />
+                    <text
+                      textAnchor="middle"
+                      style={{ fill: "white" }}
+                      y={19 + d * 29}
+                    >
+                      {f.fingers[i] || ""}
+                    </text>
+                  </>
+                )}
+              </g>
+            ))}
+          </svg>
+          <div className="tools">
+            {opts?.map((_, i) => (
+              <button
+                key={i}
+                className={"icon " + (i === n ? "on" : "")}
+                onClick={() => choose(i)}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p>No voicing available.</p>
+      )}
+    </aside>
+  );
+}
+export type Selection = {
+  word?: Word;
+  chord?: Chord;
+  section?: Section;
+  row?: Row;
+  at?: number;
+  insert?: boolean;
+};
+export function Editor({
+  a,
+  selection,
+  save,
+  listen,
+  close,
+  now,
+}: {
+  a: Analysis;
+  selection: Selection;
+  save: (a: Analysis) => void;
+  listen: (t: number) => void;
+  close: () => void;
+  now: number;
+}) {
+  const { word, chord, section, row, at, insert } = selection;
+  const original = word || chord || section;
+  const [start, time] = useState(String(original?.start ?? at ?? 0));
+  const [end, until] = useState(
+    String(word?.end ?? Math.min(a.duration, (at || 0) + 0.5)),
+  );
+  const [value, change] = useState(
+    word?.text ?? chord?.symbol ?? section?.name ?? "",
+  );
+  const [line, rewrite] = useState(
+    row?.words.map((w) => w.text).join(" ") || "",
+  );
+  const [error, warn] = useState("");
+  const w = word ? a.words.indexOf(word) : -1,
+    c = chord ? a.chords.indexOf(chord) : -1;
+  function commit(op = "save") {
+    const b = structuredClone(a),
+      t = Number(start),
+      text = value.trim();
+    if (!start || t < 0 || t >= a.duration)
+      return warn("Choose a time within the recording.");
+    if (!text && op === "save") return warn("Enter a value.");
+    if (insert) {
+      if (
+        !end ||
+        t >= +end ||
+        +end > a.duration ||
+        a.words.some((x) => t < x.end && +end > x.start)
+      )
+        return warn("Select a gap between words.");
+      const tokens = text.split(/\s+/),
+        step = (+end - t) / tokens.length;
+      b.words.push(
+        ...tokens.map((text, i): Word => ({
+          text,
+          start: t + step * i,
+          end: t + step * (i + 1),
+          confidence: null,
+          line: i === 0,
+          alignment: tokens.length === 1 ? "edited" : "estimated",
+        })),
+      );
+      b.words.sort((x, y) => x.start - y.start);
+      const index = b.sections.findLastIndex((x) => x.start <= t);
+      if (["Instrumental", "Intro", "Outro"].includes(b.sections[index].name))
+        b.sections[index].name = "Section " + (index + 1);
+    } else if (word && row) {
+      const first = a.words.indexOf(row.words[0]);
+      if (op === "split") b.words[w].line = true;
+      else if (op === "merge") b.words[first].line = false;
+      else if (op === "line") {
+        const tokens = line.trim().split(/\s+/),
+          left = row.words[0].start,
+          right = row.words.at(-1)!.end;
+        if (!line.trim()) return warn("Enter lyrics.");
+        const step = (right - left) / tokens.length;
+        b.words.splice(
+          first,
+          row.words.length,
+          ...tokens.map((text, i): Word =>
+            tokens.length === row.words.length
+              ? { ...row.words[i], text, confidence: null }
+              : {
+                  text,
+                  start: left + step * i,
+                  end: left + step * (i + 1),
+                  confidence: null,
+                  line: i === 0,
+                  alignment: "estimated",
+                },
+          ),
+        );
+      } else if (op === "delete") {
+        b.words.splice(w, 1);
+        if (word.line && b.words[w]) b.words[w].line = true;
+      } else {
+        if (
+          !end ||
+          t >= +end ||
+          +end > (a.words[w + 1]?.start ?? a.duration) ||
+          t < (a.words[w - 1]?.end ?? 0)
+        )
+          return warn(
+            "Stay between neighboring words and set the end after the start.",
+          );
+        Object.assign(b.words[w], {
+          text,
+          start: t,
+          end: +end,
+          alignment: "edited",
+          confidence: null,
+        });
+      }
+    } else if (section) b.sections[a.sections.indexOf(section)].name = text;
+    else {
+      if (c >= 0) b.chords.splice(c, 1);
+      if (op !== "delete") {
+        const parts = parse(text);
+        if (!parts && text !== "N.C.")
+          return warn("Use a chord like F#m7, G/B or N.C.");
+        if (b.chords.some((x) => x.start === t))
+          return warn("A chord already starts here.");
+        b.chords.push({
+          symbol: text,
+          start: t,
+          end: a.duration,
+          review: false,
+          fit: null,
+          ...(parts || { root: null, quality: null, bass: null }),
+        });
+      }
+      b.chords.sort((x, y) => x.start - y.start);
+      b.chords.forEach(
+        (x, i) => (x.end = b.chords[i + 1]?.start ?? a.duration),
+      );
+    }
+    save(b);
+  }
+  const label = section
+    ? "Section"
+    : insert
+      ? "Lyrics"
+      : word
+        ? "Word"
+        : "Chord";
+  return (
+    <aside className="panel editor">
+      <button className="right icon" aria-label="Close editor" onClick={close}>
+        <X />
+      </button>
+      <h3>
+        {original ? "Edit" : "Add"} {label.toLowerCase()}
+      </h3>
+      <label>
+        {label}
+        <input
+          value={value}
+          maxLength={section ? 120 : word ? 500 : 30}
+          onChange={(e) => change(e.target.value)}
+        />
+      </label>
+      {!section && (
+        <>
+          <div className="tools">
+            <label>
+              Start (s)
+              <input
+                type="number"
+                step=".01"
+                value={start}
+                onChange={(e) => time(e.target.value)}
+              />
+            </label>
+            {(word || insert) && (
+              <label>
+                End (s)
+                <input
+                  type="number"
+                  step=".01"
+                  value={end}
+                  onChange={(e) => until(e.target.value)}
+                />
+              </label>
+            )}
+          </div>
+          <div className="tools">
+            <button onClick={() => time(now.toFixed(3))}>Use playhead</button>
+            <button onClick={() => listen(+start)}>
+              <Play />
+              Preview
+            </button>
+          </div>
+          {word && (
+            <small>
+              {word.alignment === "ctc" ? "Forced alignment" : word.alignment}
+              {word.confidence != null
+                ? " · ASR " + Math.round(100 * word.confidence) + "%"
+                : ""}
+            </small>
+          )}
+          {chord?.fit != null && (
+            <small>Template similarity {chord.fit.toFixed(2)}</small>
+          )}
+        </>
+      )}
+      {error && <p className="danger">{error}</p>}
+      <div className="tools">
+        <button className="primary" onClick={() => commit()}>
+          <Check />
+          Apply
+        </button>
+        {(word || chord) && (
+          <button
+            className="icon danger"
+            aria-label="Remove"
+            onClick={() => commit("delete")}
+          >
+            <Trash2 />
+          </button>
+        )}
+      </div>
+      {word && (
+        <>
+          <hr />
+          <label>
+            Lyric line
+            <textarea
+              rows={3}
+              value={line}
+              onChange={(e) => rewrite(e.target.value)}
+            />
+          </label>
+          <button className="outline" onClick={() => commit("line")}>
+            Update line
+          </button>
+          <div className="tools">
+            <button disabled={word.line} onClick={() => commit("split")}>
+              <CornerDownLeft />
+              Split here
+            </button>
+            <button
+              disabled={row?.words[0] === a.words[0]}
+              onClick={() => commit("merge")}
+            >
+              <Merge />
+              Merge up
+            </button>
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}

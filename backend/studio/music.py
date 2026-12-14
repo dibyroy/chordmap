@@ -1,0 +1,287 @@
+"""Pitch-class evidence, sequence decoding and conservative structural estimates."""
+
+import numpy as np
+from scipy.signal import resample_poly
+from scipy.ndimage import gaussian_filter1d
+from .audio import SR
+
+NOTES = "C C# D Eb E F F# G Ab A Bb B".split()
+SHAPES = {
+    "": [0, 4, 7],
+    "m": [0, 3, 7],
+    "7": [0, 4, 7, 10],
+    "maj7": [0, 4, 7, 11],
+    "m7": [0, 3, 7, 10],
+    "dim": [0, 3, 6],
+    "aug": [0, 4, 8],
+    "sus4": [0, 5, 7],
+    "sus2": [0, 2, 7],
+    "6": [0, 4, 7, 9],
+    "m6": [0, 3, 7, 9],
+    "add9": [0, 2, 4, 7],
+}
+VOCAB = [(i, q) for i in range(12) for q in SHAPES]
+RATE, HOP = 11025, 512
+DT = HOP / RATE
+
+
+def unit(x):
+    return x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1.0e-8)
+
+
+def evidence(signal):
+    """Sub-bin parabolic peak interpolation, global detuning and low register profile."""
+    x = resample_poly(signal, 1, 4)
+    win = np.hanning(3200).astype(np.float32)
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(x, 1600), 3200)[::HOP]
+    peaks = []
+    for i in range(0, len(windows), 512):
+        spectrum = abs(np.fft.rfft(windows[i : i + 512] * win, 8192))[:, :930]
+        frame, bin_ = np.where(
+            (spectrum[:, 1:-1] > spectrum[:, :-2])
+            & (spectrum[:, 1:-1] > spectrum[:, 2:])
+            & (spectrum[:, 1:-1] > 0.04 * spectrum.max(1, keepdims=True))
+        )
+        bin_ += 1
+        a, b, c = [spectrum[frame, bin_ + k] for k in (-1, 0, 1)]
+        freq = (bin_ + 0.5 * (a - c) / (a - 2 * b + c)) * RATE / 8192
+        keep = freq > 35
+        peaks.append(((frame + i)[keep], 69 + 12 * np.log2(freq[keep] / 440), b[keep]))
+    index, note, power = map(np.concatenate, zip(*peaks))
+    offset = np.angle(np.sum(power * np.exp(2j * np.pi * note))) / (2 * np.pi)
+    pc = np.round(note - offset).astype(int) % 12
+    w = power**0.56 * np.exp(-3 * (note - offset - np.round(note - offset)) ** 2)
+
+    def pool(weights):
+        mat = np.zeros((len(windows), 12))
+        np.add.at(mat, (index, pc), weights)
+        return gaussian_filter1d(mat, 1.1, axis=0)
+
+    return pool(w), pool(w * np.clip((65 - note) / 16, 0, 1) ** 2)
+
+
+def key(profile):
+    if not profile.any():
+        return None
+    weights = np.array(
+        [
+            [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+            [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+        ]
+    )
+    i = max(
+        range(24),
+        key=lambda i: (
+            np.roll(unit(weights - weights.mean(1)[:, None])[i // 12], i % 12) @ profile
+        ),
+    )
+    return NOTES[i % 12] + ("m" if i >= 12 else "")
+
+
+def detect(mix, harmony=None, bass=None):
+    raw, low = evidence(mix)
+    chroma = unit(raw)
+    bass_pc = unit(low)
+    disagreement = np.zeros(len(raw), bool)
+    if harmony is not None:
+        other, _ = evidence(harmony)
+        stem, bottom = evidence(bass)
+        blend = unit(other + 0.65 * stem)
+        disagreement = (blend * chroma).sum(1) < 0.55
+        weight = np.where(disagreement, 0.28, 0.72)[:, None]
+        chroma = unit((1 - weight) * chroma + weight * blend)
+        bass_pc = unit(0.35 * bass_pc + 0.65 * unit(bottom))
+    # Pool a little surrounding context for thin arpeggios. Preserve attacks.
+    chroma = unit(0.65 * chroma + 0.35 * gaussian_filter1d(chroma, 5, axis=0))
+    templates = np.zeros((len(VOCAB), 12))
+    penalty = []
+    for row, (r, q) in zip(templates, VOCAB):
+        row[(np.array(SHAPES[q]) + r) % 12] = 1
+        row[r] = 1.13
+        penalty.append(
+            (0.026 if q in ("maj7", "7", "m7") else 0.062)
+            if len(SHAPES[q]) == 4
+            else 0.05
+            if q
+            else 0
+        )
+        if q == "m":
+            penalty[-1] = 0
+    cosine = chroma @ unit(templates).T
+    roots = np.array([r for r, q in VOCAB])
+    context = gaussian_filter1d(chroma, 70, axis=0)
+    scores = (
+        cosine
+        - penalty
+        + 0.055 * bass_pc[:, roots]
+        + 0.018 * (unit(context) @ unit(templates).T)
+    )
+    energy = raw.max(1)
+    silent = (energy < max(0.0005, np.percentile(energy, 90) * 0.025)) | (
+        cosine.max(1) < 0.59
+    )
+    scores = np.column_stack([scores, np.where(silent, 1.3, 0.28)])
+    # Viterbi with a uniform cost per change. Strong short events can outweigh it.
+    scores[silent, :-1] = 0
+    previous = scores[0].copy()
+    back = np.empty_like(scores, dtype=np.int32)
+    states = np.arange(len(previous))
+    for i in range(1, len(scores)):
+        best = previous.argmax()
+        switch = previous[best] - (1.48 if cosine[i].max() < 0.95 else 1.1)
+        back[i] = np.where(previous >= switch, states, best)
+        previous = scores[i] + np.maximum(previous, switch)
+    path = np.empty(len(raw), int)
+    path[-1] = previous.argmax()
+    for i in range(len(path) - 1, 0, -1):
+        path[i - 1] = back[i, path[i]]
+    duration = len(mix) / SR
+    cuts = np.r_[0, np.flatnonzero(np.diff(path)) + 1, len(path)]
+    events = []
+    for a, b in zip(cuts, cuts[1:]):
+        n = path[a]
+        root = quality = bottom = fit = None
+        name = "N.C."
+        review = False
+        if n < len(VOCAB):
+            r, quality = VOCAB[n]
+            root = NOTES[r]
+            base = bass_pc[a:b].mean(0)
+            idx = int(base.argmax())
+            if (
+                idx != r
+                and base[idx] > 0.68
+                and base[idx] > base[r] * 1.5
+                and (idx - r) % 12 in SHAPES[quality]
+                and low[a:b, idx].mean() > low[a:b, r].mean()
+            ):
+                bottom = NOTES[idx]
+            name = root + quality + ("/" + bottom if bottom else "")
+            fit = round(float(cosine[a:b, n].mean()), 3)
+            margins = np.partition(scores[a:b].mean(0), -2)[-2:]
+            review = bool(
+                fit < 0.78
+                or margins[1] - margins[0] < 0.018
+                or disagreement[a:b].mean() > 0.45
+            )
+        events.append(
+            dict(
+                symbol=name,
+                root=root,
+                quality=quality,
+                bass=bottom,
+                start=round(max(0, (a - 0.5) * DT), 4),
+                end=round((b - 0.5) * DT, 4) if b < len(raw) else duration,
+                fit=fit,
+                review=review,
+            )
+        )
+    return events, chroma
+
+
+def rhythm(mix, drums):
+    import librosa
+
+    track = (
+        mix
+        if drums is None or np.std(drums) < np.std(mix) * 0.05
+        else drums + 0.25 * mix
+    )
+    onset = librosa.onset.onset_strength(y=resample_poly(track, 1, 2), sr=22050)
+    tempo, frames = librosa.beat.beat_track(onset_envelope=onset, sr=22050, trim=False)
+    if len(frames) > 5 and np.asarray(tempo).item() < 68:
+        mid = (frames[:-1] + frames[1:]) // 2
+        full = librosa.onset.onset_strength(y=resample_poly(mix, 1, 2), sr=22050)
+        if np.mean(full[mid]) > 1.6 * np.mean(full):
+            frames = np.sort(np.r_[frames, mid])
+            tempo = tempo * 2
+    beats = (frames * 512 / 22050).round(4).tolist()
+    meter = None
+    down = []
+    if len(frames) >= 16:
+        options = []
+        for count in [3, 4]:
+            accents = np.array([onset[frames[i::count]].mean() for i in range(count)])
+            options.append(
+                (
+                    (accents.max() - np.median(accents)) / (accents.mean() + 1e-6),
+                    count,
+                    int(accents.argmax()),
+                )
+            )
+        strength, count, phase = max(options)
+        if strength > 0.29:
+            meter = f"{count}/4"
+            down = beats[phase::count]
+    return dict(
+        tempo=round(float(np.asarray(tempo).item()), 1) or None,
+        beats=beats,
+        downbeats=down,
+        meter=meter,
+    )
+
+
+def structure(chroma, words, duration, beats, tempo):
+    local = []
+    for n in range(0, int(duration) - 14, 16):
+        k = key(chroma[int(n / DT) : int((n + 16) / DT)].mean(0))
+        if k and (not local or k != local[-1]["key"]):
+            local.append(dict(start=n, key=k))
+    # Keep instrumental breaks, repeated phrases and chronological order.
+    starts = {
+        0: "Instrumental"
+        if not words
+        else "Intro"
+        if words[0]["start"] > 3
+        else "Section 1"
+    }
+    count = 0 if starts[0] == "Intro" else 1
+    prev = size = 0
+    for i, w in enumerate(words):
+        gap = w["start"] - prev
+        near = any(abs(t - w["start"]) < 0.14 for t in beats)
+        w["line"] = bool(
+            i == 0
+            or gap > 0.55
+            or size >= 46
+            or (size > 23 and (near or gap > 0.2 or words[i - 1]["text"][-1] in ".?!,"))
+        )
+        size = (0 if w["line"] else size) + len(w["text"]) + 1
+        if gap > 3 or (w["line"] and w["start"] - max(starts) > 24):
+            if i and gap > 3:
+                starts[prev + 0.35] = "Instrumental"
+            count += 1
+            starts[max(0, w["start"] - 0.25)] = f"Section {count}"
+        prev = w["end"]
+    if words and duration - prev > 3:
+        starts[prev + 0.35] = "Outro"
+    sections = [dict(start=t, name=name) for t, name in sorted(starts.items())]
+    # A repeat needs both shared wording and similar harmony. No verse/chorus
+    # inference from repetition alone.
+    from difflib import SequenceMatcher
+
+    earlier = []
+    for i, section in enumerate(sections):
+        if not section["name"].startswith("Section"):
+            continue
+        left = section["start"]
+        right = sections[i + 1]["start"] if i + 1 < len(sections) else duration
+        tokens = [
+            w["text"].casefold().strip(".,!?")
+            for w in words
+            if left <= w["start"] < right
+        ]
+        window = chroma[int(left / DT) : int(right / DT)]
+        if len(tokens) < 5 or len(window) < 5:
+            continue
+        profile = unit(np.stack([x.mean(0) for x in np.array_split(window, 4)]))
+        for prev_tokens, prev_profile, name in earlier:
+            if (
+                SequenceMatcher(None, tokens, prev_tokens).ratio() > 0.7
+                and (prev_profile * profile).sum(1).mean() > 0.82
+            ):
+                section["name"] = name + " · repeat"
+                break
+        else:
+            earlier.append((tokens, profile, section["name"]))
+    return dict(key=key(chroma.mean(0)), keyEstimates=local, sections=sections)

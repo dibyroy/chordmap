@@ -5,11 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "chordmap-backend"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "librosa>=0.10",
-    "whisperx>=3.1",
-    "anthropic>=0.40",
+    "faster-whisper>=1.1",
+    "av<17",
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
     "pydantic>=2.6",
@@ -18,11 +20,11 @@ dependencies = [
     "scipy>=1.12",
     "soundfile>=0.12",
     "python-multipart>=0.0.9",
-    "streamlit>=1.32",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "anthropic>=0.40",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
@@ -33,4 +35,13 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.hatch.build.targets.wheel]
-packages = ["pipeline", "api", "evals"]
+packages = ["pipeline", "api", "evals", "studio"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchaudio = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

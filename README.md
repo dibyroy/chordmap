@@ -1,222 +1,57 @@
 # ChordMap
 
-Chord detection + LLM analysis with rigorous evaluation methodology.
+Upload a recording and practice from an editable, time-synced chord sheet. The app runs on your computer. No account, API key or paid model service is needed.
 
-## Overview
+## Run
 
-ChordMap is a web application that analyzes uploaded songs to detect chords, align them to lyrics (Ultimate Guitar style), and generate musical insights using Claude. It's built as a **vehicle for writing about LLM evaluation**—demonstrating how to measure and iterate on systems that combine music information retrieval with LLM reasoning.
+Install **Python 3.11 or 3.12**, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 22.12+ with npm, and [FFmpeg](https://ffmpeg.org/download.html) with ffprobe and libmp3lame on PATH. From this checkout run
 
-Most chord detection projects treat evaluation as an afterthought. ChordMap puts evals first: measuring not just *what* the system detects, but *when* it fails, *why* it fails, and *how* upstream errors degrade downstream LLM analysis.
-
-## The Project
-
-**What it does:**
-1. Upload audio + lyrics
-2. Detect chord sequence via chromagram + autochord
-3. Align chords to words using forced alignment (WhisperX)
-4. Run LLM analysis: key detection, roman numeral analysis, progression identification, beginner-friendly explanation
-5. Display synced chord-over-lyrics overlay with diagnostics panel
-
-**Why it exists:**
-To demonstrate rigorous eval methodology for AI products. The writeup walks through:
-- Building an eval harness *before* you optimize
-- Measuring baseline accuracy (Isophonics dataset)
-- Testing robustness to realistic errors (degradation curves)
-- Calibrating LLM-as-judge for subjective outputs
-- Cross-model comparison (Claude Opus/Sonnet/Haiku vs GPT)
-- Iteration discipline: hypothesis → change → measured result
-
-## Architecture
-
-```
-Frontend (Next.js)
-    ↓
-Backend (FastAPI) 
-    ├─ Stage 1: Audio preprocessing (librosa)
-    ├─ Stage 2: Chord detection (autochord/librosa)
-    ├─ Stage 3: Lyric alignment (WhisperX)
-    ├─ Stage 4: Merge chords + lyrics (custom logic)
-    └─ Stage 5: LLM analysis (Anthropic API)
-    
-Eval Harness (Python)
-    ├─ Chord detection accuracy (Isophonics)
-    ├─ Key detection (LLM vs Krumhansl baseline)
-    ├─ Robustness (synthetic error injection)
-    ├─ Explanation quality (LLM-as-judge with calibration)
-    └─ Lyric alignment (word-level timing accuracy)
-    
-Dashboard (Streamlit)
-    └─ Score tracking, run comparison, failure analysis
+```sh
+python start.py
 ```
 
-## Tech Stack
+Open [localhost:3000](http://127.0.0.1:3000). The launcher installs frontend dependencies on first run, builds Vite and starts FastAPI with the frozen uv environment. Run `python start.py --install` to refresh npm dependencies after a pull. Stop with Ctrl+C. On macOS use `python3` and on Windows `py` if needed. The CPU build was exercised on Linux x86-64. Windows x64 and Apple Silicon are intended targets, untested here. Use a modern browser with Intl.Segmenter.
 
-| Layer | Tech |
-|---|---|
-| Backend | FastAPI (Python) |
-| Frontend | Next.js + React + Tailwind |
-| Audio Processing | librosa, autochord |
-| Alignment | WhisperX |
-| LLM | Anthropic Claude API (Sonnet 4.6) |
-| Storage | SQLite + local filesystem |
-| Evals | Python + SQLite + Streamlit |
-| Deploy | Vercel (frontend) + Railway/Fly (backend) |
+Allow several GB of free disk and at least 8 GB of RAM for short CPU jobs. First inference downloads Hybrid Demucs, multilingual faster-whisper small and, for English, wav2vec2 weights (roughly 1.2 GB together). Downloads may take minutes. Audio and words stay on the machine **running the server**. A remote preview uses the remote machine. Do not expose this single-user server to an untrusted network.
 
-## Build Timeline
+## Practice
 
-- **Week 1:** Backend pipeline end-to-end
-- **Week 2:** Frontend upload + audio player
-- **Week 3:** Synced chord overlay + deployment
-- **Week 4:** Eval harness + dashboard
-- **Week 5-6:** Five eval suites + iteration loop
-- **Week 7:** Cross-model comparison
-- **Week 8:** Writeup + distribution
+- Start with one of three bundled recordings or drop an authorized MP3, FLAC, WAV or M4A onto the upload area. Limits are 20 minutes and 300 MB. Large recordings use much more memory. Jobs run one at a time. The library remains available during analysis.
+- Click words or chords to seek. A chord opens guitar shapes. Use Space with focus on the page, the waveform, speed control and loop buttons to practice. Section names seek to the section. A dash in an instrumental row means sustain. If meter is unclear, bars group four detected beats for readability.
+- Transpose changes the chart. Capo subtracts semitones from those shapes. Neither changes the recording. Review marks ambiguous template matches, low ASR probabilities and estimated timings. A similarity of 0.9 is **not** a 90% correctness guarantee.
+- Edit works on the original sounding chords. Select a word, section or chord, or seek to a gap and add lyrics or a chord. Apply saves locally. Preview plays from just before the proposed time. Changing a line's word count evenly estimates new timings within that line. Undo/redo lasts for the current session. Restore reloads machine analysis. Reanalyzing successfully replaces the previous analysis and edits.
+- Export text, ChordPro, JSON, enhanced LRC or use Print / PDF and select Save as PDF. JSON contains the current canonical analysis and separate display settings. LRC players vary in support for word tags. Text alignment assumes a Unicode-aware monospace viewer.
+- Use recordings you have permission to analyze. Keep copyrighted audio and lyrics for authorized use only.
 
-## Evaluation Suites
+## Configuration
 
-### Suite A: Chord Detection (Objective)
-- **Dataset:** Isophonics (hand-annotated Beatles, Queen, etc.)
-- **Metric:** Chord symbol recall at 3 difficulty levels (root, majmin, majmin7)
-- **Baseline:** N/A (evaluates the MIR layer only)
+Set environment variables before launch. Defaults are suitable for CPU.
 
-### Suite B: Key Detection (LLM Layer)
-- **Dataset:** Ground-truth keys from Isophonics
-- **Metric:** Accuracy + credit for relative major/minor
-- **Baseline:** Krumhansl-Schmuckler algorithm
-- **Finding:** LLM often matches or beats rule-based baseline
+| Variable | Purpose |
+| --- | --- |
+| CHORDMAP_MODEL | Multilingual `small` by default. Try `large-v3` with enough memory and disk, or supply a local faster-whisper directory. A model in `~/.cache/chordmap/<name>` takes precedence over a Hugging Face download. |
+| CHORDMAP_DEVICE | `cpu` by default. `mps` tries Metal for separation only. `cuda` needs matching CUDA-enabled torch and torchaudio 2.8 plus CTranslate2-compatible cuBLAS and cuDNN. |
+| CHORDMAP_STEMS | `0` disables separation for a mix-only comparison. |
+| CHORDMAP_DATA | Library directory, default `data/library`. Back up this whole folder with the app stopped. |
+| CHORDMAP_SAMPLES | Set to `0` before creating the library for an empty catalog. |
+| PORT | Default 3000. CHORDMAP_HOST defaults to 127.0.0.1. |
 
-### Suite C: Robustness (Most Original)
-- **Methodology:** Inject realistic errors into clean chord sequences at rates [0%, 5%, 10%, 15%, 20%, 30%, 50%]
-- **Metric:** Degradation curve of downstream LLM analysis quality
-- **Output:** "LLM analysis useful up to ~15% chord error, then degrades rapidly"
-- **Insight:** Directly answers "how good does my detector need to be?"
+For CUDA, build the frontend first. In backend, sync the CPU environment, then install a supported CUDA build into that environment, for example `uv pip install --reinstall torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128`. Set CHORDMAP_DEVICE=cuda and start with `uv run --no-sync uvicorn api.main:app --port 3000` to avoid reinstalling CPU wheels. CUDA and MPS are unverified. Revert with `uv sync --frozen`. If downloads fail, check the network and cache, then choose Reanalyze. Keep the model cache when moving offline.
 
-### Suite D: Explanation Quality (LLM-as-Judge)
-- **Dataset:** 50 chord sequences with audience labels (beginner/intermediate)
-- **Rubric:** Accuracy, pedagogical clarity, appropriate level
-- **Judge Calibration:** Rate 20 examples yourself, measure Cohen's kappa against judge
-- **Finding:** Judge can be reliably calibrated if rubric is specific
+## Development
 
-### Suite E: Lyric Alignment (Bonus)
-- **Dataset:** 10-20 songs hand-labeled with word-level timestamps
-- **Metric:** Mean absolute error (ms), per-word error distribution
-- **Finding:** WhisperX achieves ~50-100ms MAE on clean vocals
-
-## Getting Started
-
-### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- FFmpeg (for audio processing)
-- Anthropic API key
-
-### Backend Setup
-```bash
+```sh
 cd backend
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+uv sync --frozen --extra dev
+uv run --frozen --extra dev pytest -q
+cd ../frontend
+npm ci
+npm test
+npm run build
+npx playwright install chromium
+npm run e2e
 ```
 
-### Frontend Setup
-```bash
-cd frontend
-npm install
-```
+Set `CHROMIUM` to an installed Chromium executable to override Playwright's browser. Set `AUDIO_E2E=1` for an additional real MP3 upload, cancellation, retry, inference, cache and delete test. Browser tests start an isolated API on port 3098. The visual baseline is Linux Chromium. Rebuild the frontend before running the browser tests. Development hot reload uses `npm run dev` with the backend on 3000.
 
-### Run Locally
-```bash
-# Terminal 1: Backend
-cd backend
-python -m uvicorn api.main:app --reload
-
-# Terminal 2: Frontend
-cd frontend
-npm run dev
-```
-
-Visit `http://localhost:3000`
-
-### Run Evals
-```bash
-cd backend
-python -m evals.run --suite key_detection --version current
-python -m evals.dashboard
-```
-
-Visit `http://localhost:8501` for Streamlit dashboard
-
-## Repository Structure
-
-```
-chordmap/
-├── backend/
-│   ├── pipeline/
-│   │   ├── preprocess.py       # Audio normalization, resampling
-│   │   ├── chords.py            # autochord extraction
-│   │   ├── align.py             # WhisperX forced alignment
-│   │   ├── merge.py             # Chord-to-lyric alignment
-│   │   ├── analyze.py           # Claude API calls
-│   │   ├── run.py               # End-to-end runner
-│   │   └── prompts/             # Versioned LLM prompts
-│   ├── api/
-│   │   └── main.py              # FastAPI server
-│   ├── evals/
-│   │   ├── harness.py           # Runner + data models
-│   │   ├── system_version.py    # Version hashing
-│   │   ├── datasets/            # Isophonics, custom data
-│   │   ├── suites/              # 5 eval implementations
-│   │   ├── baselines/           # Krumhansl, etc.
-│   │   ├── judges/              # LLM-as-judge code
-│   │   ├── rubrics/             # Eval rubrics
-│   │   ├── runs/                # Output JSONs
-│   │   ├── dashboard.py         # Streamlit app
-│   │   └── changelog.md         # Iteration log
-│   ├── tests/
-│   └── pyproject.toml
-├── frontend/
-│   ├── app/
-│   │   ├── page.tsx
-│   │   └── components/
-│   │       ├── AudioPlayer.tsx
-│   │       ├── LyricSheet.tsx
-│   │       ├── AnalysisSidebar.tsx
-│   │       └── Diagnostics.tsx
-│   └── package.json
-├── DECISIONS.md                 # Design decisions
-├── README.md                    # This file
-└── .gitignore
-```
-
-## Key Design Decisions
-
-See [`DECISIONS.md`](./DECISIONS.md) for rationale on:
-- Why autochord over Chordino
-- Why WhisperX for alignment
-- Why eval harness before iteration
-- Why Streamlit for dashboard
-
-## Writeup
-
-The full evaluation narrative and findings will be published as a long-form blog post covering:
-1. Why LLMs can't analyze audio directly (architectural corrective)
-2. Each eval suite: methodology, baseline, findings
-3. Robustness degradation curves and their interpretation
-4. LLM-as-judge calibration and its challenges
-5. Iteration log: hypothesis → change → measured result
-6. Cross-model comparison table
-7. Limitations and what's next
-
-**Target:** 3000-5000 words, published to personal blog + Hacker News + ML community channels
-
-## Contributing
-
-This is a portfolio/research project. If you find bugs or have suggestions, please open an issue.
-
-## License
-
-MIT
-
-## Contact
-
-Built by Diby | [@diby](https://twitter.com/diby) | [Blog](https://your-blog.com)
+See [architecture and limitations](docs/ARCHITECTURE.md), [measurements](docs/EVALUATION.md) and [third-party notices](docs/NOTICES.md). The earlier research notebook, pipeline and eval dashboard remain for historical reference. They are outside the app, require different optional dependencies and can call external services. Do not use those entry points with private material.

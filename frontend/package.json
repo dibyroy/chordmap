@@ -1,27 +1,30 @@
 {
-  "name": "chordmap-frontend",
-  "version": "0.1.0",
+  "name": "chordmap",
+  "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run src",
+    "e2e": "playwright test"
   },
   "dependencies": {
-    "next": "14.2.5",
-    "react": "^18",
-    "react-dom": "^18"
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "lucide-react": "^0.511.0",
+    "@fontsource-variable/dm-sans": "^5.2.5",
+    "@fontsource-variable/manrope": "^5.2.5",
+    "@tombatossals/chords-db": "^0.5.1",
+    "string-width": "^7.2.0"
   },
   "devDependencies": {
-    "typescript": "^5",
-    "@types/node": "^20",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
-    "tailwindcss": "^3.4",
-    "autoprefixer": "^10",
-    "postcss": "^8",
-    "eslint": "^8",
-    "eslint-config-next": "14.2.5"
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vite": "^7",
+    "typescript": "~5.8.3",
+    "vitest": "^4",
+    "@playwright/test": "^1.52",
+    "prettier": "^3"
   }
 }

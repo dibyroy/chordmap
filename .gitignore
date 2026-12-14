@@ -231,3 +231,6 @@ frontend/out/
 # Env
 .env.local
 .env.*.local
+/data/library/
+frontend/test-results/
+frontend/playwright-report/
