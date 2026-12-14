@@ -4,7 +4,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import resample_poly
 
-from . import recognizer, arrangement, phrasing
+from . import arrangement, phrasing, recognizer
 from .audio import SR
 
 NOTES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
@@ -131,22 +131,83 @@ def key(profile):
     return NOTES[i % 12] + ("m" if i >= 12 else "")
 
 
+def weak_accompaniment(mix, harmony):
+    # A separator can put nearly all pitched content into vocals or bass.
+    # Boosting the residual then mistakes vocal leakage for an upper chord.
+    return harmony is not None and 0 < np.std(harmony) < 0.055 * np.std(mix)
+
+
 def detect(mix, harmony=None, bass=None):
     raw, low, presence, midi = evidence(mix, include_notes=True)
-    return decode_chords(raw, low, presence, midi, len(mix) / SR, harmony, bass)
+    return decode_chords(
+        raw,
+        low,
+        presence,
+        midi,
+        len(mix) / SR,
+        harmony,
+        bass,
+        weak=weak_accompaniment(mix, harmony),
+    )
 
 
-def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
+def sustained_pair(midi, presence):
+    """Find two fixed pitches above an independently moving bass.
+
+    Work in separate octaves so the drone's tonic cannot mask a new bass
+    note an octave below. Leave a lone pedal, a held chord and stationary
+    bass alone. A sustained pair by itself need not imply changing harmony.
+    """
+    if len(midi) * DT < 8 or np.sum(presence.mean(0) > 0.08) < 3:
+        return ()
+    floor, peak = np.percentile(midi[:, :48], [12, 85], axis=0)
+    strong = floor > max(1e-6, 0.32 * np.percentile(midi.max(1), 70))
+    idx = np.flatnonzero(strong & (floor >= 0.48 * peak))
+    if len(idx) != 2 or idx[1] - idx[0] not in (5, 7):
+        return ()
+    # There must be moving notes below the pair, independent of both pitches.
+    below = midi[:, : idx[0]]
+    if np.sum((below > 0.25 * floor[idx].min()).mean(0) > 0.08) < 3:
+        return ()
+    return tuple(idx)
+
+
+def attenuate_pair(raw, low, midi, pair):
+    """Subtract only the sustained part. Preserve onsets at the same pitch."""
+    raw, low, midi = raw.copy(), low.copy(), midi.copy()
+    for i in pair:
+        floor = np.percentile(midi[:, i], 12)
+        midi[:, i] = np.maximum(0, midi[:, i] - floor)
+        pc = i % 12
+        raw[:, pc] = np.maximum(0, raw[:, pc] - floor)
+        weight = np.clip((65 - (i + 24)) / 16, 0, 1) ** 2
+        low[:, pc] = np.maximum(0, low[:, pc] - weight * floor)
+    return raw, low, midi
+
+
+def decode_chords(
+    raw, low, presence, midi, duration, harmony=None, bass=None, *, weak=False
+):
     # Silence or a missing stem cannot corroborate the mix. In particular
     # an empty bass track must not create false disagreement review flags.
     if harmony is None or bass is None or not np.any(harmony) or not np.any(bass):
         harmony = bass = None
+    pair = sustained_pair(midi, presence)
+    if pair:
+        raw, low, midi = attenuate_pair(raw, low, midi, pair)
     chroma = unit(raw)
     bass_pc = unit(low)
     disagreement = np.zeros(len(raw), bool)
     if harmony is not None and bass is not None:
-        other, _ = evidence(harmony)
-        stem, bottom = evidence(bass)
+
+        def stem_profiles(signal):
+            if not pair:
+                return evidence(signal)
+            raw, low, _, notes = evidence(signal, include_notes=True)
+            return attenuate_pair(raw, low, notes, pair)[:2]
+
+        other, _ = stem_profiles(harmony)
+        stem, bottom = stem_profiles(bass)
         blend = unit(other + 0.65 * stem)
         disagreement = (blend * chroma).sum(1) < 0.55
         weight = np.where(disagreement, 0.28, 0.72)[:, None]
@@ -226,9 +287,12 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
     path = arrangement.sequence(scores, cost)
     pedal = np.full(len(path), -1)
     original = path.copy()
-    if harmony is not None and bass is not None and duration >= 3:
+    if harmony is not None and bass is not None and duration >= 3 and not weak:
         upper = arrangement.register(harmony, 43, 72, RATE, HOP, extend=True)
         lower = arrangement.register(bass, 28, 54, RATE, HOP)
+        for i in pair:
+            pc = i % 12
+            upper[:, pc] = np.maximum(0, upper[:, pc] - np.percentile(upper[:, pc], 12))
         pedal = arrangement.track_pedals(path, lower, upper, VOCAB, DT)
         arrangement.color_changes(path, pedal, lower, upper, VOCAB, DT)
     inversions = bass_path(path, presence)
@@ -297,6 +361,7 @@ def decode_chords(raw, low, presence, midi, duration, harmony=None, bass=None):
             review = bool(
                 (pedal[a:b] >= 0).any()
                 and bottom is not None
+                or weak
                 or (original[a:b] != n).any()
                 or model_scores.max() - model_scores[n] > 0.5
                 or fit < 0.78

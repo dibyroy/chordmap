@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from time import perf_counter
-from . import audio, music
+
 import numpy as np
+
+from . import audio, music
 
 
 @dataclass
@@ -14,10 +16,11 @@ class Providers:
     structure: object = music.structure
 
 
-def analyze(file, folder, stage=print, providers=Providers(), lyrics=True):
+def analyze(file, folder, stage=print, providers=None, lyrics=True, mode="auto"):
     import torch
 
     torch.set_num_threads(min(2, torch.get_num_threads()))
+    providers = providers or Providers()
     start = perf_counter()
     stage("Decoding audio")
     x = audio.decode(file)
@@ -39,10 +42,13 @@ def analyze(file, folder, stage=print, providers=Providers(), lyrics=True):
     del x
     words = []
     language = None
-    if lyrics:
+    if not lyrics:
+        mode = "instrumental"
+    if mode != "instrumental":
         stage("Transcribing vocals")
         try:
-            words, language = providers.transcribe(vocals, mix, warnings)
+            options = {} if mode == "auto" else {"mode": mode}
+            words, language = providers.transcribe(vocals, mix, warnings, **options)
             if words and language == "en":
                 stage("Aligning English words")
                 providers.align(words, vocals, language)
@@ -57,6 +63,10 @@ def analyze(file, folder, stage=print, providers=Providers(), lyrics=True):
             )
     stage("Detecting chords and bass")
     chords, chroma = providers.detect(mix, other, bass)
+    if music.weak_accompaniment(mix, other):
+        warnings.append(
+            "Little harmony was isolated from the vocals and bass. Treat chord labels as tentative."
+        )
     stage("Finding beats and sections")
     rhythm = providers.rhythm(mix, drums)
     structure = providers.structure(
@@ -64,9 +74,12 @@ def analyze(file, folder, stage=print, providers=Providers(), lyrics=True):
     )
     stage("Aligning chord sheet")
     peaks = np.array([abs(z).max(initial=0) for z in np.array_split(mix, 640)])
+    config = audio.config(mode)
+    if any("model unavailable" in w or "failed (" in w for w in warnings):
+        config += ":fallback"
     return dict(
         version=1,
-        config=audio.CONFIG,
+        config=config,
         duration=duration,
         language=language,
         words=words,

@@ -14,11 +14,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile, Request
-from fastapi.responses import FileResponse, StreamingResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from studio import audio
+from studio import audio, languages
 from studio.run import analyze
 from studio.schema import Analysis, Update
 
@@ -53,6 +53,12 @@ def initialize():
         db.execute(
             "UPDATE songs SET status='failed',stage='Interrupted. Retry analysis.' WHERE status='running'"
         )
+        if "lyric_mode" not in {
+            c["name"] for c in db.execute("PRAGMA table_info(songs)")
+        }:
+            db.execute(
+                "ALTER TABLE songs ADD COLUMN lyric_mode TEXT NOT NULL DEFAULT 'auto'"
+            )
         if fresh and os.getenv("CHORDMAP_SAMPLES", "1") == "1":
             for i, name in enumerate(["fishin", "cedar", "afterglow"]):
                 file = BASE / "samples" / (name + ".mp3")
@@ -67,7 +73,7 @@ def initialize():
                     file.with_suffix(".json").read_bytes()
                 )
                 db.execute(
-                    "INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)",
+                    "INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,'auto')",
                     (
                         key,
                         title,
@@ -108,7 +114,9 @@ def public(row, detail=False):
     row["edited"] = bool(edits)
     if original:
         analysis = json.loads(original)
-        row.update(key=analysis["key"], tempo=analysis["tempo"])
+        row.update(
+            key=analysis["key"], tempo=analysis["tempo"], language=analysis["language"]
+        )
         # Use the same peaks as the practice player for library previews.
         peaks = analysis["waveform"]
         row["peaks"] = [max(peaks[i : i + 10]) for i in range(0, len(peaks), 10)]
@@ -141,7 +149,10 @@ def worker(key, token):
         save("running", "Reading recording")
         row = get(key)
         result = analyze(
-            folder / ("audio" + row["ext"]), folder, lambda s: save("running", s)
+            folder / ("audio" + row["ext"]),
+            folder,
+            lambda s: save("running", s),
+            mode=row["lyric_mode"],
         )
         save("ready", "Ready", Analysis.model_validate(result))
     except Cancelled:
@@ -159,15 +170,26 @@ def worker(key, token):
                 jobs.pop(key)
 
 
-def enqueue(key):
+def enqueue(key, mode):
     with mutex, database() as db:
         jobs[key] = object()
         db.execute(
-            "UPDATE songs SET status='running',stage='Queued' WHERE id=?", (key,)
+            "UPDATE songs SET status='running',stage='Queued',lyric_mode=? WHERE id=?",
+            (mode, key),
         )
         db.commit()
         pool.submit(worker, key, jobs[key])
     return public(get(key))
+
+
+@app.get("/api/languages")
+def language_options():
+    return languages.CODES
+
+
+def check_mode(mode):
+    if mode not in languages.MODES:
+        raise HTTPException(422, "Choose a supported lyric language.")
 
 
 @app.get("/api/songs")
@@ -180,7 +202,8 @@ def library():
 
 
 @app.post("/api/songs")
-def upload(file: UploadFile):
+def upload(file: UploadFile, mode: str = "auto"):
+    check_mode(mode)
     ext = Path(file.filename or "").suffix.lower()
     if ext not in {".mp3", ".wav", ".flac", ".m4a"}:
         raise HTTPException(415, "Use an MP3, WAV, FLAC or M4A file.")
@@ -228,19 +251,31 @@ def upload(file: UploadFile):
         with mutex, database() as db:
             existing = db.execute("SELECT * FROM songs WHERE id=?", (key,)).fetchone()
             if existing:
+                if existing["lyric_mode"] != mode and (
+                    existing["edits"] or existing["status"] == "running"
+                ):
+                    raise HTTPException(
+                        409,
+                        "Song already in the library. Use Reanalyze to change its lyric language.",
+                    )
+                if (
+                    existing["status"] in ("failed", "cancelled")
+                    and not existing["original"]
+                ):
+                    return enqueue(key, mode)
                 if (
                     existing["status"] == "ready"
                     and not existing["edits"]
-                    and json.loads(existing["original"])["config"] != audio.CONFIG
+                    and json.loads(existing["original"])["config"] != audio.config(mode)
                 ):
-                    return enqueue(key)
+                    return enqueue(key, mode)
                 return public(dict(existing))
             if (ROOT / key).exists():
                 # Preserve any orphan from an interrupted catalog insertion.
                 (ROOT / key).rename(ROOT / (key + ".orphan-" + str(time.time_ns())))
             shutil.move(tmp, str(ROOT / key))
             db.execute(
-                "INSERT INTO songs VALUES(?,?,?,?,?,?,?,NULL,'running','Queued',NULL,NULL)",
+                "INSERT INTO songs VALUES(?,?,?,?,?,?,?,NULL,'running','Queued',NULL,NULL,?)",
                 (
                     key,
                     (title or Path(file.filename).stem)[:200],
@@ -249,10 +284,11 @@ def upload(file: UploadFile):
                     time.time(),
                     ext,
                     int(art),
+                    mode,
                 ),
             )
             db.commit()
-            return enqueue(key)
+            return enqueue(key, mode)
 
 
 @app.get("/api/songs/{key}")
@@ -299,11 +335,15 @@ def artwork(key: str):
 
 
 @app.post("/api/songs/{key}/retry")
-def retry(key: str):
+def retry(key: str, mode: str | None = None):
     with mutex:
-        if get(key)["status"] == "running":
+        row = get(key)
+        if row["status"] == "running":
             raise HTTPException(409, "Already running")
-        return enqueue(key)
+        if mode is None:
+            mode = row["lyric_mode"]
+        check_mode(mode)
+        return enqueue(key, mode)
 
 
 @app.post("/api/songs/{key}/cancel")

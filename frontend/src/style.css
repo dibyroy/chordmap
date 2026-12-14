@@ -1759,3 +1759,72 @@ footer {
     scroll-behavior: auto !important;
   }
 }
+
+.uploadOptions,
+.language,
+.reanalyze .actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.uploadOptions {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.uploadOptions small {
+  border-right: 1px solid var(--hair);
+  padding-right: 16px;
+}
+.language {
+  color: var(--muted);
+  gap: 7px;
+  font: 12px var(--mono);
+  position: relative;
+  width: fit-content;
+}
+.language svg:not(.land, .waves) {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.language svg:last-child {
+  position: absolute;
+  right: 0;
+}
+.language select {
+  appearance: none;
+  field-sizing: content;
+  padding: 5px 18px 5px 0;
+  color: var(--ink);
+  max-width: 17em;
+  border-radius: 2px;
+}
+.language:hover select {
+  color: var(--accentText);
+}
+dialog.reanalyze {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.reanalyze::backdrop {
+  background: #0008;
+}
+.reanalyze .language {
+  margin: 20px 0 10px;
+  font-size: 14px;
+}
+.reanalyze .actions {
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+@media (max-width: 490px) {
+  .uploadOptions {
+    flex-direction: column;
+    gap: 7px;
+  }
+  .uploadOptions small {
+    border: none;
+    padding: 0;
+  }
+}

@@ -55,6 +55,8 @@ export type Song = {
   status: string;
   stage: string;
   edited: boolean;
+  language?: string | null;
+  lyric_mode?: string;
   analysis?: Analysis;
 };
 export type View = { shift: number; capo: number; simple: boolean };

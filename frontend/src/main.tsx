@@ -27,6 +27,7 @@ import { Song, clock } from "./score";
 import { Album, Trace } from "./Art";
 import { Signal, Registration } from "./Signal";
 import { Session } from "./Session";
+import { LyricLanguage, Reanalyze, languageName } from "./Languages";
 
 export async function api(path = "", method = "GET", body?: FormData | object) {
   const response = await fetch("/api/songs" + path, {
@@ -56,6 +57,9 @@ function App() {
     [error, report] = useState(""),
     [drag, drop] = useState(false),
     [busy, work] = useState(false),
+    [languages, setLanguages] = useState<string[]>([]),
+    [mode, chooseMode] = useState("auto"),
+    [retry, setRetry] = useState<Song>(),
     [help, info] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   function refresh() {
@@ -76,6 +80,18 @@ function App() {
   }
   useEffect(() => {
     navigate();
+    fetch("/api/languages")
+      .then((resp) => resp.json())
+      .then((codes: string[]) =>
+        setLanguages(
+          codes.sort((a, b) => languageName(a).localeCompare(languageName(b))),
+        ),
+      )
+      .catch(() =>
+        report(
+          "Could not load lyric languages. Automatic detection is available.",
+        ),
+      );
     const close = () => show(""),
       escape = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
@@ -132,7 +148,8 @@ function App() {
     const data = new FormData();
     data.append("file", file);
     try {
-      const song = await api("", "POST", data);
+      const song = await api("?mode=" + mode, "POST", data);
+      chooseMode("auto");
       location.hash = song.id;
       refresh();
     } catch (e) {
@@ -141,7 +158,7 @@ function App() {
       work(false);
     }
   }
-  async function action(s: Song, op: string) {
+  async function action(s: Song, op: string, choice?: string) {
     try {
       if (op === "rename") {
         const title = prompt("Song title", s.title)?.trim();
@@ -158,11 +175,15 @@ function App() {
           location.hash = "";
         }
       } else if (
-        op !== "retry" ||
-        (!s.analysis && !s.edited) ||
-        confirm("Replace the transcription and all edits with a new analysis?")
+        op === "retry" &&
+        !choice &&
+        (s.status === "ready" || s.edited)
       ) {
-        await api("/" + s.id + "/" + op, "POST");
+        setRetry(s);
+        return;
+      } else {
+        const query = choice ? "?mode=" + choice : "";
+        await api("/" + s.id + "/" + op + query, "POST");
       }
       navigate();
     } catch (e) {
@@ -191,10 +212,7 @@ function App() {
             </button>
             <button
               onClick={() =>
-                action(
-                  { ...s, edited: true },
-                  s.status === "running" ? "cancel" : "retry",
-                )
+                action(s, s.status === "running" ? "cancel" : "retry")
               }
             >
               <RefreshCw />
@@ -268,6 +286,17 @@ function App() {
           </button>
         </div>
       )}
+      {retry && (
+        <Reanalyze
+          song={retry}
+          options={languages}
+          onClose={() => setRetry(undefined)}
+          onConfirm={(next) => {
+            setRetry(undefined);
+            action(retry, "retry", next);
+          }}
+        />
+      )}
       {help && (
         <div className="overlay" onClick={() => info(false)}>
           <article
@@ -287,6 +316,12 @@ function App() {
               Choose an authorized recording up to 20 minutes or 300 MB. Audio,
               analysis and edits stay on the machine running ChordMap. The first
               run downloads model weights.
+            </p>
+            <p>
+              ChordMap detects the lyric language automatically. Choose a
+              specific language, Mixed languages for switching between passages,
+              or Instrumental to skip vocals. Change this later from Reanalyze
+              in the song menu.
             </p>
             <p>
               Click a chord or word to seek. Use Edit to correct timing and
@@ -360,7 +395,14 @@ function App() {
                   e.target.value = "";
                 }}
               />
-              <small>MP3 · WAV · FLAC · M4A</small>
+              <div className="uploadOptions">
+                <small>MP3 · WAV · FLAC · M4A</small>
+                <LyricLanguage
+                  options={languages}
+                  value={mode}
+                  onChange={chooseMode}
+                />
+              </div>
             </div>
           </div>
           <div className="tools">

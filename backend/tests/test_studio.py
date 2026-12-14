@@ -57,9 +57,12 @@ def test_library(tmp_path, monkeypatch):
     from api import main
 
     with TestClient(main.app) as c:
+        assert {"hi", "bn", "ta", "te", "ur"}.issubset(c.get("/api/languages").json())
         items = c.get("/api/songs").json()
         assert len(items) == 3
         route = "/api/songs/" + items[0]["id"]
+        assert items[0]["lyric_mode"] == "auto"
+        assert c.post(route + "/retry?mode=bogus").status_code == 422
         original = c.get(route).json()["analysis"]
         score = Analysis.model_validate(original)
         assert score.words and score.chords and score.beats
@@ -72,6 +75,14 @@ def test_library(tmp_path, monkeypatch):
             route, json={"score": score.model_dump(), "title": "New title"}
         )
         assert response.json()["analysis"]["words"][0]["text"] == "नमस्ते"
+        file = tmp_path / items[0]["id"] / "audio.mp3"
+        assert (
+            c.post(
+                "/api/songs?mode=hi", files={"file": ("test.mp3", file.read_bytes())}
+            ).status_code
+            == 409
+        )
+        assert c.get(route).json()["analysis"]["words"][0]["text"] == "नमस्ते"
         assert c.patch(route, json={"restore": True}).json()["analysis"] == original
         assert (
             c.get(route + "/audio", headers={"Range": "bytes=0-255"}).status_code == 206

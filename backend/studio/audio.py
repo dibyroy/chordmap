@@ -11,12 +11,21 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import resample_poly
 
+from . import languages
+
 SR = 44100
 LIMIT = 1200
 MODEL = os.getenv("CHORDMAP_MODEL", "small")
+HINDI_MODEL = "collabora/faster-whisper-small-hindi"
+HINDI_REVISION = "92e09a8982af971cf2033ed592d4ef8b249baad2"
+USE_HINDI = os.getenv("CHORDMAP_HINDI", "1" if MODEL == "small" else "0") == "1"
 DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
 SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
-CONFIG = f"v10:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
+
+
+def config(mode="auto"):
+    extra = f":hi-{HINDI_REVISION[:8]}" if USE_HINDI and mode in ("auto", "hi") else ""
+    return f"v11:{Path(MODEL).name}:{DEVICE}:{SEPARATE}:{mode}{extra}"
 
 
 def ffmpeg(file, *args):
@@ -136,21 +145,22 @@ def separate(x, folder, stage):
     return out
 
 
-@lru_cache(1)
-def whisper():
+@lru_cache(2)
+def whisper(name=MODEL):
     from faster_whisper import WhisperModel
 
     cuda = DEVICE == "cuda"
-    local = Path.home() / ".cache" / "chordmap" / MODEL
+    local = Path.home() / ".cache" / "chordmap" / name
     return WhisperModel(
-        str(local) if local.is_dir() else MODEL,
+        str(local) if local.is_dir() else name,
+        revision=HINDI_REVISION if name == HINDI_MODEL else None,
         device="cuda" if cuda else "cpu",
         compute_type="float16" if cuda else "int8",
         cpu_threads=min(os.cpu_count() or 2, 2),
     )
 
 
-def transcribe(vocals, mix, warnings):
+def transcribe(vocals, mix, warnings, mode="auto"):
     def rms(y):
         return np.sqrt(np.mean(y * y) + 1.0e-12)
 
@@ -159,16 +169,51 @@ def transcribe(vocals, mix, warnings):
         return [], None
     signal = resample_poly(vocals, 160, 441)
     signal /= max(0.001, np.max(abs(signal)))
-    segments, info = whisper().transcribe(
+    mixed = mode == "mixed"
+    language = None if mode in ("auto", "mixed") else mode
+    model = None
+    if mode == "auto":
+        model = whisper()
+        if len(model.supported_languages) > 1:
+            language = languages.detect(model, signal, warnings)
+    hindi = USE_HINDI and language == "hi"
+    if hindi:
+        try:
+            model = whisper(HINDI_MODEL)
+        except Exception:  # noqa: BLE001 - download and model backends raise different errors
+            hindi = False
+            warnings.append(
+                "Hindi model unavailable. Used multilingual Whisper. Check model downloads and retry."
+            )
+    if model is None:
+        model = whisper()
+    if (language and language not in model.supported_languages) or (
+        mixed and len(model.supported_languages) == 1
+    ):
+        raise ValueError("Choose a multilingual Whisper model.")
+    # With token-heavy scripts a repeating chorus can fill the decoder's
+    # context. Decode across rests independently. English retains the long
+    # context validated with the separate English CTC provider.
+    independent = mixed or (language is not None and language != "en")
+    clips = (
+        languages.phrase_windows(signal) if independent and vocals is not mix else "0"
+    )
+    segments, info = model.transcribe(
         signal,
         task="transcribe",
-        beam_size=5,
+        language=language,
+        multilingual=mixed,
+        clip_timestamps=clips,
+        beam_size=3 if hindi else 5,
+        no_repeat_ngram_size=36 if hindi else 0,
         word_timestamps=True,
-        condition_on_previous_text=True,
+        condition_on_previous_text=not independent,
         temperature=0,
         vad_filter=False,
         hallucination_silence_threshold=2.0,
     )
+    if mode == "auto" and language is None and info.language_probability < 0.55:
+        warnings.append("Language is uncertain. Reanalyze with a lyric language.")
     words = []
     for s in segments:
         a, b = int(s.start * SR), int(s.end * SR)
@@ -226,8 +271,12 @@ def transcribe(vocals, mix, warnings):
                     alignment="whisper" if w.end > w.start else "estimated",
                 )
             )
+    if mixed:
+        # The first detected language cannot describe the whole track. Do
+        # not apply a single-language aligner or prompt to later sections.
+        return words, "mul"
     try:
-        words = recover_repeats(words, signal, vocals, mix, info.language)
+        words = recover_repeats(words, signal, vocals, mix, info.language, model=model)
     except (RuntimeError, ValueError):
         warnings.append(
             "Could not check gaps for repeated vocals. Kept the first transcription."
@@ -235,7 +284,7 @@ def transcribe(vocals, mix, warnings):
     return words, info.language
 
 
-def recover_repeats(words, signal, vocals, mix, language):
+def recover_repeats(words, signal, vocals, mix, language, *, model=None):
     """Retry voiced holes with both neighbors audible. Never copy lyrics.
 
     A second decode must independently hear a repeated phrase. Avoid
@@ -247,9 +296,7 @@ def recover_repeats(words, signal, vocals, mix, language):
     def rms(x):
         return np.sqrt(np.mean(x * x) + 1e-12)
 
-    def normalize(text):
-        return re.sub(r"[^\w]", "", text.casefold())
-
+    normalize = languages.normalized
     reference = [normalize(w["text"]) for w in words]
     phrases = set(zip(reference, reference[1:], reference[2:]))
     typical = rms(vocals)
@@ -268,7 +315,7 @@ def recover_repeats(words, signal, vocals, mix, language):
         prompt = " ".join(
             t["text"] for t in words[max(0, i - 65) : i] if t["end"] <= left
         )[-200:]
-        segments, _ = whisper().transcribe(
+        segments, _ = (model or whisper()).transcribe(
             clip,
             language=language,
             initial_prompt=prompt or None,

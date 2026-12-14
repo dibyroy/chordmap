@@ -21,6 +21,7 @@ import {
   Timer,
 } from "lucide-react";
 import { api } from "./main";
+import { languageName } from "./Languages";
 import {
   Song,
   Analysis,
@@ -267,13 +268,15 @@ export function Practice({ song, original, more, report }: Props) {
                   style={span ? { minWidth: span * 1.7 + "em" } : {}}
                 >
                   {chord && chordButton(chord, estimated, forced, leadMs)}
-                  {w ? (
+                  {w && text ? (
                     <button
                       className={
                         "lyric" +
                         (w === word ? " active" : "") +
                         (review && weak(w) ? " weak" : "")
                       }
+                      lang={a.language || undefined}
+                      dir="auto"
                       data-start={w.start}
                       onClick={() => choose({ word: w, row })}
                     >
@@ -311,6 +314,11 @@ export function Practice({ song, original, more, report }: Props) {
               {a.tempo ? Math.round(a.tempo) + " BPM" : "Tempo unknown"}
             </span>
             {a.meter && <span>{a.meter}</span>}
+            {a.language && a.words.length > 0 && (
+              <span title="Lyric language · Change in Reanalyze">
+                {languageName(a.language)}
+              </span>
+            )}
           </div>
         </div>
         <div className="grow" />

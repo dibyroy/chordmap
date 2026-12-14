@@ -237,3 +237,27 @@ test("keeps the library and practice tools within a phone viewport", async ({
     320,
   );
 });
+
+test("offers languages on upload and on a saved sheet without overwriting it on cancel", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const picker = page.getByLabel("Lyric language");
+  await expect(picker).toHaveValue("auto");
+  await picker.selectOption("hi");
+  await expect(picker).toHaveValue("hi");
+  await page.locator(".entry a").first().click();
+  await expect(page.locator('.sheet .lyric[lang="en"]').first()).toBeVisible();
+  await page.locator("button[aria-label^='Options']").click();
+  await page.getByRole("button", { name: "Reanalyze" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(picker).toHaveValue("auto");
+  await picker.selectOption("mixed");
+  await expect(dialog).toContainText("each passage");
+  await picker.selectOption("instrumental");
+  await expect(dialog).toContainText("Skip lyric transcription");
+  await dialog.getByText("Cancel").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".sheet")).toBeVisible();
+});

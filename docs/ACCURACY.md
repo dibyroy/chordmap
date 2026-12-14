@@ -1,5 +1,23 @@
 # Chord recognition results
 
+## Version 11 · Hindi vocals and instrumental layers
+
+Three real Hindi songs went through FFmpeg, four-stem separation, transcription, harmonic analysis and sheet alignment. We used the first 72 seconds of each recording, transcoded to 192 kbps MP3 with metadata removed. These are development checks of language, script and timeline handling. None is a Bollywood film soundtrack. No independent timed lyrics or annotated chords were available. Counts describe outputs and cannot establish accuracy.
+
+| Recording | v10 auto language | v11 auto language | v11 mode evaluated | Words | Chord events including rests, v10 → v11 |
+| --- | --- | --- | --- | ---: | ---: |
+| [Honge Kaamyab](https://commons.wikimedia.org/wiki/File:Honge_Kaamyab_Hindi_-_Aao_Milkar_Gaayein.opus) | Hindi | Hindi | Auto | 58 | 21 → 21 |
+| [Dilli Mein Ude Re](https://commons.wikimedia.org/wiki/File:Dilli_Mein_Ude_Re.ogg) | English | Urdu | Hindi selected | 62 | 66 → 28 |
+| [Jan Satyagraha Pyaaro Re](https://commons.wikimedia.org/wiki/File:Jan_Satyagraha_Pyaaro_Re.ogg) | Hindi | Hindi | Auto | 52 | 48 → 30 |
+
+The automatic detector marked the first two language choices uncertain. The Hindi model captured a contrasting phrase that v10 replaced with a repeating refrain on the first song. The final truncated phrase still contains errors. The other two songs had very weak separated accompaniment. Every pitched event on those songs was flagged for review. The number of zero-duration words across the three runs fell from 13 to zero. Positive durations alone cannot validate onset timing. Mixed-language decoding and other regional languages still need human references.
+
+A second run uploaded the first clip with title and artist tags through Chromium, using Auto and uncached stems. It took 59.35 seconds on a two-core Linux CPU with downloaded weights. Seeking a Devanagari word activated the word and its chord. The 21 chord events had no label collisions or horizontal page overflow at 320, 393, 820 and 1200 px.
+
+To repeat, follow the links above and save each original audio file locally. Run `ffmpeg -i INPUT -map_metadata -1 -t 72 -b:a 192k clip.mp3` with the appropriate filename for INPUT. Upload each clip in Auto. Use the song menu to reanalyze the second clip with Hindi selected. Export JSON to inspect timestamps. See [credits and licenses](NOTICES.md).
+
+On the synthetic mix-only exercise with a sustained D/A pair over moving bass, exact time-weighted chord agreement improved from 49.50% to 98.60%. Root accuracy changed from 99.22% to 98.60% and nearest-onset error rose from 17.9 to 32.0 ms. The piano, clipped and uneven-length controls were unchanged. Use `uv run --frozen python -m studio.evaluate --stress` inside backend. A repeat of all 104 GuitarSet takes produced the same per-track scores as v10. These controls cannot predict performance on unfamiliar arrangements.
+
 ## Version 10 · Full-band development case
 
 The recording was Jonathan Coulton’s [Code Monkey](https://www.jonathancoulton.com/2006/04/14/thing-a-week-29-code-monkey/) from *JoCo Looks Back*, [MP3 source](https://archive.org/details/jonathan-coulton-code-monkey), [artist terms](https://www.jonathancoulton.com/faq/). The 190.56-second decode has SHA-256 input hash `0235a640168081a248437fdc6d9333ad18d2fa16d88173baccbc3212259a8ab6`. Version 9 was commit `265a0a4`. Version 10 used the same CPU, small Whisper model, separation and English CTC aligner. A fresh upload took 211 seconds under concurrent test load. A second run with cached stems took 136 seconds. The words, events, timestamps and flags agreed. No chart, artist, title, edits or lyrics went into inference.

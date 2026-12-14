@@ -2,6 +2,8 @@
 
 Upload a recording and practice from an editable, time-synced chord sheet. The app runs on your computer. No account, API key or paid model service is needed.
 
+Version 11 adds an optional lyric language selector, a specialist Hindi speech model, mixed-language and instrumental modes, and more conservative chord detection with weak accompaniment. See [the Hindi song checks](docs/ACCURACY.md) for results and limitations.
+
 Version 10 tracks changes above a sustained bass note and checks repeated passages against the recording. On one full-band development song, exact chord matches near the same printed words rose from 8 to 29 out of 61. Lyrics word error against that chart fell from 20.3% to 10.3%. Results on 62 reserved GuitarSet performances stayed at 38.47% exact with separation off. See [the evaluation](docs/ACCURACY.md) for methods, caveats and tests.
 
 ## Run
@@ -24,6 +26,12 @@ During processing, the current stage follows the audio worker. When the analysis
 
 The practice sheet uses Geist Mono, with system fallbacks for other scripts. On small screens, section labels move above the lines. An amber dot next to Review indicates that there are analysis warnings. Choose Review for details. Model failures also appear directly on the sheet.
 
+## Lyrics and instrumentals
+
+Leave Lyrics on **Auto-detect** for a new song. If you know the language, choose it before upload or use **Reanalyze** from the song menu later. Choosing Hindi can help when a song is mistaken for Urdu or English. **Mixed languages** checks the language separately in each passage. It may miss short switches within a line. **Instrumental** skips lyric recognition. The selector resets to Auto after upload. Reanalysis replaces existing corrections, so export them first.
+
+With the default model, detected or selected Hindi downloads [Collabora’s Hindi checkpoint](https://huggingface.co/collabora/faster-whisper-small-hindi) on first use (about 485 MB). The host receives a model download request. Inference runs locally. If loading fails, the app warns and tries the multilingual model. Hindi word times come from Whisper and vocal onsets. Additional forced alignment is available only for English. Automatic language choice, spelling and chord quality can require correction, especially with overlapping voices or thin accompaniment.
+
 ## Practice
 
 - Start with one of three bundled recordings or drop an authorized MP3, FLAC, WAV or M4A onto the upload area. Limits are 20 minutes and 300 MB. Large recordings use much more memory. Jobs run one at a time. The library remains available during analysis.
@@ -42,6 +50,7 @@ Set environment variables before launch. Defaults are suitable for CPU.
 | Variable | Purpose |
 | --- | --- |
 | CHORDMAP_MODEL | Multilingual `small` by default. Try `large-v3` with enough memory and disk, or supply a local faster-whisper directory. A model in `~/.cache/chordmap/<name>` takes precedence over a Hugging Face download. |
+| CHORDMAP_HINDI | Set to `0` to use only the configured multilingual model. Enabled by default for `small`. Set to `1` to enable it for another model. The offline checkpoint directory is `~/.cache/chordmap/collabora/faster-whisper-small-hindi`. |
 | CHORDMAP_DEVICE | `cpu` by default. `mps` tries Metal for separation only. `cuda` needs matching CUDA-enabled torch and torchaudio 2.8 plus CTranslate2-compatible cuBLAS and cuDNN. |
 | CHORDMAP_STEMS | `0` disables separation for a mix-only comparison. |
 | CHORDMAP_DATA | Library directory, default `data/library`. Back up this whole folder with the app stopped. |
