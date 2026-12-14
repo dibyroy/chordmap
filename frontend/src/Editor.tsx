@@ -3,6 +3,26 @@ import { X, Play, Trash2, Check, CornerDownLeft, Merge } from "lucide-react";
 import { Analysis, Chord, Word, Section, Row, parse } from "./score";
 import guitar from "@tombatossals/chords-db/lib/guitar.json";
 
+// Standard tuning. Each voicing plays root, fifth and octave, low to high.
+function powerVoicings(key: string) {
+  const pitch = "C Csharp D Eb E F Fsharp G Ab A Bb B".split(" ").indexOf(key);
+  if (pitch === -1) return [];
+  return [4, 9]
+    .map((open, string) => {
+      const fret = (pitch - open + 12) % 12;
+      const frets = Array(6).fill(-1),
+        fingers = Array(6).fill(0);
+      frets.splice(string, 3, ...(fret ? [1, 3, 3] : [0, 2, 2]));
+      fingers.splice(string, 3, ...(fret ? [1, 3, 4] : [0, 1, 2]));
+      return {
+        baseFret: Math.max(1, fret),
+        frets: frets as number[],
+        fingers: fingers as number[],
+      };
+    })
+    .sort((a, b) => a.baseFret - b.baseFret);
+}
+
 export function Diagram({
   symbol,
   close,
@@ -29,7 +49,10 @@ export function Diagram({
     !p.quality && p.bass
       ? shapes.find((s) => s.suffix === "/" + p.bass)
       : undefined;
-  const opts = (exact || shapes.find((s) => s.suffix === suffix))?.positions,
+  const opts =
+      suffix === "5"
+        ? powerVoicings(alias[p.root] || p.root)
+        : (exact || shapes.find((s) => s.suffix === suffix))?.positions,
     f = opts?.[n];
   return (
     <aside className="panel diagram">
@@ -184,7 +207,15 @@ export function Editor({
           row.words.length,
           ...tokens.map((text, i): Word =>
             tokens.length === row.words.length
-              ? { ...row.words[i], text, confidence: null }
+              ? row.words[i].text === text
+                ? row.words[i]
+                : {
+                    ...row.words[i],
+                    text,
+                    letters: [],
+                    confidence: null,
+                    alignment: "edited",
+                  }
               : {
                   text,
                   start: left + step * i,
@@ -213,6 +244,7 @@ export function Editor({
           start: t,
           end: +end,
           alignment: "edited",
+          letters: [],
           confidence: null,
         });
       }

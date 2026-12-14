@@ -1453,9 +1453,19 @@ footer {
   }
 }
 /* A change in a gap sits on the same baseline as a word-anchored change. */
-.row:not(.instrumental) .cell:not(:has(.lyric)){
-  align-self:start;
+.row:not(.instrumental) .cell:not(:has(.lyric)) {
+  align-self: start;
 }
-.row:not(.instrumental):not(:has(.chord)) .cell{
-  grid-template-rows:0 auto;
+.row:not(.instrumental):not(:has(.chord)) .cell {
+  grid-template-rows: 0 auto;
+}
+.anchorGroup {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 12px;
+  break-inside: avoid;
+}
+.instrumental .anchorGroup {
+  align-items: center;
 }

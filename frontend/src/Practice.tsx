@@ -202,7 +202,7 @@ export function Practice({ song, original, more, report }: Props) {
     repeat(i);
     void media.current!.play();
   }
-  const chordButton = (c: Chord, estimated = false) => (
+  const chordButton = (c: Chord, estimated = false, forced = false) => (
     <button
       className={
         "chord" +
@@ -212,7 +212,11 @@ export function Practice({ song, original, more, report }: Props) {
       data-start={c.start}
       title={
         clock(c.start) +
-        (estimated ? " · estimated position" : "") +
+        (estimated
+          ? " · estimated position"
+          : forced
+            ? " · CTC letter alignment"
+            : "") +
         (c.review ? " · check chord" : "")
       }
       onClick={() => choose({ chord: c })}
@@ -221,32 +225,52 @@ export function Practice({ song, original, more, report }: Props) {
     </button>
   );
   function renderRow(row: Row, i: number) {
+    // Keep split syllables and any immediately preceding pickups together
+    // until the whole group is wider than the viewport.
+    const groups: Row["cells"][] = [];
+    for (const cell of row.cells) {
+      const previous = groups.at(-1)?.at(-1);
+      if (
+        !previous ||
+        (row.instrumental
+          ? cell.bar
+          : previous.word && previous.word !== cell.word)
+      )
+        groups.push([]);
+      groups.at(-1)!.push(cell);
+    }
     return (
       <div
         key={i}
         className={"row " + (row.instrumental ? "instrumental" : "")}
       >
-        {row.cells.map(({ chord, word: w, text, bar, estimated, span }, k) => (
-          <div
-            key={k}
-            className={"cell" + (bar ? " bar" : "")}
-            style={span ? { minWidth: span * 1.7 + "em" } : {}}
-          >
-            {chord && chordButton(chord, estimated)}
-            {w ? (
-              <button
-                className={
-                  "lyric" +
-                  (w === word ? " active" : "") +
-                  (review && weak(w) ? " weak" : "")
-                }
-                data-start={w.start}
-                onClick={() => choose({ word: w, row })}
-              >
-                {text}
-              </button>
-            ) : (
-              text
+        {groups.map((cells, g) => (
+          <div className="anchorGroup" key={g}>
+            {cells.map(
+              ({ chord, word: w, text, bar, estimated, forced, span }, k) => (
+                <div
+                  key={k}
+                  className={"cell" + (bar ? " bar" : "")}
+                  style={span ? { minWidth: span * 1.7 + "em" } : {}}
+                >
+                  {chord && chordButton(chord, estimated, forced)}
+                  {w ? (
+                    <button
+                      className={
+                        "lyric" +
+                        (w === word ? " active" : "") +
+                        (review && weak(w) ? " weak" : "")
+                      }
+                      data-start={w.start}
+                      onClick={() => choose({ word: w, row })}
+                    >
+                      {text}
+                    </button>
+                  ) : (
+                    text
+                  )}
+                </div>
+              ),
             )}
           </div>
         ))}
@@ -411,8 +435,9 @@ export function Practice({ song, original, more, report }: Props) {
       )}
       {review && (
         <p className="notice">
-          Dotted underlines mark possible errors. Letter positions inside words
-          are estimated. Use Edit to inspect timing.
+          Dotted underlines mark possible errors. Mid-word positions use aligned
+          letters where available and estimated spacing elsewhere. Use Edit to
+          inspect timing.
         </p>
       )}
       {a.warnings.map((msg, i) => (

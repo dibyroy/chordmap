@@ -143,7 +143,7 @@ def voice_metrics(words, ref, chords, truth):
     )
 
 
-def guitar(mic, annotations, holdout):
+def guitar(mic, annotations, holdout, extra=False):
     with (
         ZipFile(mic) as audio,
         ZipFile(annotations) as jams,
@@ -157,8 +157,17 @@ def guitar(mic, annotations, holdout):
             ("05_Jazz3-150-C", "03_Jazz1-200-B"),
             ("00_SS3-84-Bb", "03_SS3-98-C"),
         ]
-        for pair in pairs:
-            target = pair[int(holdout)] + "_comp_mic.wav"
+        if extra:
+            import csv
+
+            fixture = Path(__file__).resolve().parents[2] / "docs" / "guitarset.csv"
+            with fixture.open() as f:
+                targets = [row["track"] + "_comp_mic.wav" for row in csv.DictReader(f)][
+                    10:
+                ]
+        else:
+            targets = [pair[int(holdout)] + "_comp_mic.wav" for pair in pairs]
+        for target in targets:
             name = next(n for n in audio.namelist() if Path(n).name == target)
             stem = Path(name).name.replace("_mic.wav", "")
             path = Path(folder) / "clip.wav"
@@ -181,6 +190,9 @@ def guitar(mic, annotations, holdout):
                     quality, quality
                 )
                 value = NOTES[pc] + quality
+                if value == NOTES[pc] and extras == {"1", "5"}:
+                    value += "5"
+                    extras = set()
                 if extras:
                     value += "(" + ",".join(sorted(extras)) + ")"
                 if inversion != "1":
@@ -242,12 +254,13 @@ if __name__ == "__main__":
     parser.add_argument("--guitar", nargs=2)
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--extra", action="store_true")
     args = parser.parse_args()
     if args.stress:
         stress()
         raise SystemExit
     if args.guitar:
-        guitar(*args.guitar, args.holdout)
+        guitar(*args.guitar, args.holdout, args.extra)
     else:
         x, truth = progression()
         ref = digits(x) if args.digits else []

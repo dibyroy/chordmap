@@ -9,6 +9,7 @@ NOTES = "C C# D Eb E F F# G Ab A Bb B".split()
 SHAPES = {
     "": [0, 4, 7],
     "m": [0, 3, 7],
+    "5": [0, 7],
     "7": [0, 4, 7, 10],
     "maj7": [0, 4, 7, 11],
     "m7": [0, 3, 7, 10],
@@ -29,7 +30,7 @@ def unit(x):
     return x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1.0e-8)
 
 
-def evidence(signal):
+def evidence(signal, *, track_lowest=False):
     """Sub-bin parabolic peak interpolation, global detuning and low register profile."""
     x = resample_poly(signal, 1, 4)
     win = np.hanning(3200).astype(np.float32)
@@ -57,7 +58,48 @@ def evidence(signal):
         np.add.at(mat, (index, pc), weights)
         return gaussian_filter1d(mat, 1.1, axis=0)
 
-    return pool(w), pool(w * np.clip((65 - note) / 16, 0, 1) ** 2)
+    result = pool(w), pool(w * np.clip((65 - note) / 16, 0, 1) ** 2)
+    if not track_lowest:
+        return result
+    # Track the lowest salient spectral peak independently from pitch-class
+    # energy, which includes upper octaves of the same pitch.
+    peak = np.zeros(len(windows))
+    np.maximum.at(peak, index, power)
+    strong = (
+        (power >= 0.22 * peak[index])
+        & (note < 60)
+        & (np.abs(note - offset - np.round(note - offset)) < 0.38)
+    )
+    lowest = np.full(len(windows), 127)
+    np.minimum.at(lowest, index[strong], np.round(note[strong] - offset).astype(int))
+    presence = np.eye(12)[lowest % 12] * (lowest < 127)[:, None]
+    return *result, presence
+
+
+def bass_path(path, presence):
+    """Persist inversions only when the lowest note holds across multiple frames."""
+    out = np.full(len(path), -1)
+    edges = np.r_[0, np.flatnonzero(np.diff(path)) + 1, len(path)]
+    stable = gaussian_filter1d(presence, 2, axis=0)
+    for a, b in zip(edges, edges[1:]):
+        if path[a] >= len(VOCAB):
+            continue
+        root, quality = VOCAB[path[a]]
+        x = stable[a:b]
+        pitch = x.argmax(1)
+        valid = (x.max(1) > 0.67) & np.isin((pitch - root) % 12, SHAPES[quality])
+        runs = np.r_[0, np.flatnonzero(np.diff(pitch)) + 1, len(pitch)]
+        accepted = []
+        for i, j in zip(runs, runs[1:]):
+            if j - i >= 20 and valid[i:j].mean() > 0.87:
+                accepted.append((a + i, a + j, int(pitch[i])))
+        if len(accepted) < 2 or sum(j - i for i, j, _ in accepted) < 0.9 * (b - a):
+            continue
+        for i, (left, right, note) in enumerate(accepted):
+            start = a if not i else (accepted[i - 1][1] + left) // 2
+            end = b if i == len(accepted) - 1 else (right + accepted[i + 1][0]) // 2
+            out[start:end] = note
+    return out
 
 
 def key(profile):
@@ -79,7 +121,7 @@ def key(profile):
 
 
 def detect(mix, harmony=None, bass=None):
-    raw, low = evidence(mix)
+    raw, low, presence = evidence(mix, track_lowest=True)
     chroma = unit(raw)
     bass_pc = unit(low)
     disagreement = np.zeros(len(raw), bool)
@@ -105,6 +147,10 @@ def detect(mix, harmony=None, bass=None):
             if q
             else 0
         )
+        if q == "5":
+            penalty[-1] = 0.062
+        if q == "maj7":
+            penalty[-1] = 0.032
         if q == "m":
             penalty[-1] = 0
     cosine = chroma @ unit(templates).T
@@ -136,7 +182,12 @@ def detect(mix, harmony=None, bass=None):
     for i in range(len(path) - 1, 0, -1):
         path[i - 1] = back[i, path[i]]
     duration = len(mix) / SR
-    cuts = np.r_[0, np.flatnonzero(np.diff(path)) + 1, len(path)]
+    inversions = bass_path(path, presence)
+    cuts = np.r_[
+        0,
+        np.flatnonzero((np.diff(path) != 0) | (np.diff(inversions) != 0)) + 1,
+        len(path),
+    ]
     events = []
     for a, b in zip(cuts, cuts[1:]):
         n = path[a]
@@ -148,7 +199,10 @@ def detect(mix, harmony=None, bass=None):
             root = NOTES[r]
             base = bass_pc[a:b].mean(0)
             idx = int(base.argmax())
-            if (
+            if inversions[a] >= 0:
+                if inversions[a] != r:
+                    bottom = NOTES[inversions[a]]
+            elif (
                 idx != r
                 and base[idx] > 0.68
                 and base[idx] > base[r] * 1.5

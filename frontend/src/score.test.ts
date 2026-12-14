@@ -55,3 +55,26 @@ it("exports anchored chordpro, aligned text and timed lyrics", () => {
   expect(out("lrc")).toContain("<00:02.50>शाम");
   expect(JSON.parse(out("json")).analysis.chords).toEqual(chords);
 });
+
+it("uses acoustic timing inside a held vowel and preserves the source events", () => {
+  const word = {
+    ...a.words[0],
+    text: "rain!",
+    letters: ["R", "A", "I", "N"].map((glyph, i) => ({
+      glyph,
+      start: [1, 1.08, 1.83, 1.95][i],
+      score: 0.92,
+    })),
+  };
+  const chord = { ...a.chords[3], start: 1.77 };
+  const data = { ...a, words: [word], chords: [chord] };
+  const anchored = layout(data)[0].rows[0].cells;
+  expect(anchored[1].text).toBe("ain! ");
+  expect(anchored[1].forced).toBe(true);
+  expect(anchored[1].chord!.start).toBe(1.77);
+  expect(
+    exportText(data, "", "", { shift: 0, capo: 0, simple: false }, "cho"),
+  ).toContain("r[F#m7/C#]ain!");
+  word.letters[1].score = 0.01;
+  expect(layout(data)[0].rows[0].cells[1].estimated).toBe(true);
+});

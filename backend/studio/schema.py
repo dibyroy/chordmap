@@ -7,7 +7,13 @@ class Point(BaseModel):
     start: float = Field(ge=0)
 
 
+class Letter(Point):
+    glyph: str = Field(pattern="^[A-Z']$")
+    score: float = Field(ge=0, le=1)
+
+
 class Word(Point):
+    letters: list[Letter] = Field(default_factory=list)
     end: float
     text: str = Field(min_length=1, max_length=500)
     line: bool

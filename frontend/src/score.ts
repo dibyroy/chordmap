@@ -1,6 +1,7 @@
 import width from "string-width";
 
 export interface Word {
+  letters?: { glyph: string; start: number; score: number }[];
   text: string;
   start: number;
   end: number;
@@ -99,6 +100,7 @@ export interface Cell {
   word?: Word;
   text: string;
   estimated?: boolean;
+  forced?: boolean;
   bar?: boolean;
   span?: number;
 }
@@ -108,6 +110,38 @@ export interface Row {
   instrumental: boolean;
 }
 export type Sheet = { section: Section; rows: Row[] }[];
+
+// Map the acoustic model's letters to displayed graphemes. A CTC peak
+// identifies a letter, not a syllable boundary. Ignore uncertain intervals.
+function letterAnchor(w: Word, letters: string[], t: number) {
+  const timings = w.letters;
+  if (
+    !timings?.length ||
+    timings[0].start < w.start ||
+    timings.at(-1)!.start >= w.end
+  )
+    return;
+  const written = letters
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => /^[a-z']$/i.test(s));
+  if (
+    written.length !== timings.length ||
+    timings.some(
+      (p, i) =>
+        p.glyph !== written[i].s.toUpperCase() ||
+        (i > 0 && p.start <= timings[i - 1].start),
+    )
+  )
+    return;
+  const n = timings.findLastIndex((p) => p.start <= t);
+  if (
+    n < 0 ||
+    timings[n].score < 0.35 ||
+    (n + 1 < timings.length && timings[n + 1].score < 0.35)
+  )
+    return;
+  return written[n].i;
+}
 
 // Split only at grapheme boundaries. Multiple changes at one boundary receive
 // separate cells, even if there is no printable text between them.
@@ -119,14 +153,16 @@ function lyricRow(words: Word[], changes: Chord[]): Row {
       cells.push({ text: "", chord: changes[i++] });
     const letters = graphemes(w.text);
     let from = 0,
-      anchor: Chord | undefined;
+      anchor: Chord | undefined,
+      forced = false;
     const flush = (to: number) => {
       if (to > from || anchor)
         cells.push({
           word: w,
           text: letters.slice(from, to).join(""),
           chord: anchor,
-          estimated: !!anchor && anchor.start > w.start,
+          estimated: !!anchor && anchor.start > w.start && !forced,
+          forced,
         });
       from = to;
     };
@@ -146,8 +182,11 @@ function lyricRow(words: Word[], changes: Chord[]): Row {
                 Math.round(letters.length * ratio),
               ),
             );
-      flush(pos);
+      const point = letterAnchor(w, letters, chord.start);
+      const target = Math.max(from, point ?? pos);
+      flush(target);
       anchor = chord;
+      forced = point === target;
     }
     flush(letters.length);
     cells[cells.length - 1].text += " ";

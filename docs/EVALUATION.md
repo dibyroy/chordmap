@@ -2,7 +2,23 @@
 
 Measurements from this checkout on a Linux CPU container (2 CPU quota, 8 GiB, cached models, no GPU). Analysis seconds exclude model downloads and include inference, with some concurrent test workloads. Timings will vary. This is a small engineering evaluation.
 
-## Full MP3 pipeline
+## Reassessment of the detector
+
+Compared with the first implementation at commit `37aa513`, the revised detector tracks bass movement during sustained chords, adds explicit power chords and changes the major-seventh penalty. On 42 guitar recordings, averaged equally across tracks, it achieved the following results. Exact accuracy is duration weighted within each track.
+
+| Recording set | Original exact | Revised exact | Original root | Revised root |
+| --- | ---: | ---: | ---: | ---: |
+| Original 10 | 40.48% | 40.36% | 72.08% | 71.89% |
+| Additional 32 | 37.03% | 42.63% | 80.63% | 83.03% |
+| Combined 42 | 37.85% | 42.09% | 78.60% | 80.38% |
+
+Mean nearest-change error fell from 238 to 227 ms, but detected changes rose from 14.9 to 15.3 per track against an average of 11.6 annotated changes. The changes do not improve every song. In particular, 05_Rock3-117-Bb fell from 85.30% to 73.80%. This is development data used to compare approaches, not an independent generalization estimate. See [per-track results](guitarset.csv) for both runs. The script uses only the IDs in that file to select the extra recordings. The reference normalizes an explicit root-plus-fifth to the musician's power-chord symbol, for example C5.
+
+I also tried a nonnegative spectral decomposition using a dictionary of eight harmonics per fundamental. It improved the clipped-guitar stress test but reduced mean exact accuracy on the original ten tracks from 40.48% to 34.91%. Pooling local chroma maxima instead reduced mean exact accuracy on the extra 32 from 37.03% to 35.65%. Neither variant shipped.
+
+A sustained D triad over D, F#, A and D bass notes previously yielded a single D chord. The revision identified all four events, with all three interior boundaries within 64 ms of the target. A 250 ms F# passing note produced no extra event. The browser and ChordPro exporter now share the same acoustic letter anchors for eligible English words. Tests cover a held vowel and a weak match falling back to estimated positioning.
+
+## Original full MP3 pipeline measurements
 
 Run from backend with the frozen environment and default models.
 
@@ -21,15 +37,16 @@ The first two synthesize a 14.25 s exercise, encode an actual MP3 and run FFmpeg
 
 Both returned nine changes for nine reference changes. The instrumental returned zero words. With speech, normalized WER was 0/9 and mean absolute matched-word start error was 105.6 ms against clip placement. Four of five within-word changes fell within the matching recognized word and 200 ms of the reference change. This is a small **speech** control. The onset refinement reduced start error from 141.1 ms on this control. It cannot establish accuracy on sung lyrics.
 
-The packaged, unedited result for Karissa Hobbs's 132.99 s recording took 129.8 s and yielded 45 chord events and 117 word tokens, 91 with forced alignment, 21 estimated and five with Whisper timing. No independent singing annotation was available, so no WER or chord accuracy is claimed. Expect omissions, including possible ad-libs in instrumental sections. The other two recordings are generated compositions. Cedar Trail produced D Bm G A three times at 89.1 BPM (reference 88). Afterglow produced Am F C G four times at 103.4 BPM (reference 104). Both returned no words. Reanalyze any of them from the library. Regenerate the originals with `uv run --frozen python -m studio.examples`.
+The initial unedited result for Karissa Hobbs's 132.99 s recording took 129.8 s and yielded 45 chord events and 117 word tokens, 91 with forced alignment, 21 estimated and five with Whisper timing. The updated packaged vocal example, reprocessed with cached stems, contains 122 words and 45 chords. It retained acoustic letter timings for 73 words, used them for six mid-word changes and flagged two uncertain passages. These word counts vary with inference and do not demonstrate an improvement in transcription. No independent singing annotation was available, so no WER or chord accuracy is claimed. Expect omissions, including possible ad-libs in instrumental sections. The other two recordings are generated compositions. Cedar Trail produced D Bm G A three times at 89.1 BPM (reference 88). Afterglow produced Am F C G four times at 103.4 BPM (reference 104). Both returned no words. Reanalyze any of them from the library. Regenerate the originals with `uv run --frozen python -m studio.examples`.
 
-## Real guitar recordings
+## Original real guitar measurements
 
 [Music and Audio Research Lab GuitarSet](https://zenodo.org/records/3371780), original mono microphone comping performances, evaluated without stems to isolate the chord provider. The first five were development tracks. The next five were held back when adjusting the templates and smoothing. The evaluation read the required entries from the beginning of the microphone ZIP and the complete annotation ZIP. IDs are fixed in the script. Use the files from the dataset record.
 
 ```sh
 uv run --frozen python -m studio.evaluate --guitar audio_mono-mic.zip annotation.zip
 uv run --frozen python -m studio.evaluate --guitar audio_mono-mic.zip annotation.zip --holdout
+uv run --frozen python -m studio.evaluate --guitar audio_mono-mic.zip annotation.zip --extra
 ```
 
 The reference is the manually verified chord layer, including omissions, extensions and inversions. Pitch-class spellings are normalized. Exact, root and quality are percentages of time from interval intersections. Exact includes bass, quality excludes root and bass. Unavailable extensions count as errors. Change error is mean distance from each reference change to its nearest detected change. It does not penalize extra detections, so counts are included.

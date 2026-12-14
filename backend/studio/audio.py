@@ -16,7 +16,7 @@ LIMIT = 1200
 MODEL = os.getenv("CHORDMAP_MODEL", "small")
 DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
 SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
-CONFIG = f"v7:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
+CONFIG = f"v8:{Path(MODEL).name}:{DEVICE}:{SEPARATE}"
 
 
 def ffmpeg(file, *args):
@@ -287,13 +287,32 @@ def force_align(words, vocals, language):
                 start = left + part[0].start * 0.02
                 end = left + part[-1].end * 0.02
                 score = float(np.mean([t.score for t in part]))
-                proposals.append((start, end, score))
+                # Retain CTC letter evidence only when the token maps one-to-one
+                # to the printed ASCII letters. Never map expanded digits back.
+                letters = []
+                printed = re.sub("[^A-Za-z']", "", w["text"]).upper()
+                if (
+                    score >= 0.45
+                    and token == printed
+                    and w["text"].isascii()
+                    and len(token) > 1
+                ):
+                    for glyph, span in zip(token, part):
+                        letters.append(
+                            dict(
+                                glyph=glyph,
+                                start=round(left + 0.02 * span.start, 3),
+                                score=round(float(span.score), 4),
+                            )
+                        )
+                proposals.append((start, end, score, letters))
             if np.median([p[2] for p in proposals]) > 0.22:
-                for w, (start, end, score) in zip(group, proposals):
+                for w, (start, end, score, letters) in zip(group, proposals):
                     w.update(
                         start=round(start, 3),
                         end=round(end, 3),
                         alignment="ctc" if score >= 0.2 else "estimated",
+                        letters=letters,
                     )
 
 
@@ -328,4 +347,6 @@ def refine_attacks(words, vocals):
             if abs(attack / 50 - start) > 0.035:
                 w["start"] = attack / 50
                 w["alignment"] = "estimated"
+                if w.get("letters") and w["letters"][0]["start"] < w["start"]:
+                    w.pop("letters")
             break
