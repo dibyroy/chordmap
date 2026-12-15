@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 import { formSheet, Point } from "./formSheet";
 import type { Track, Tracks } from "./score";
 import { bands, ribbon } from "./waveField";
+import { ease, matchWaves, morphMs, morphWave } from "./waveTransition";
 export function Registration() {
   return (
     <div className="register" aria-hidden="true">
@@ -16,16 +17,11 @@ export function Registration() {
 }
 const tau = Math.PI * 2;
 // A sampled, folded surface. The same point indices persist between frames.
-function surface(
-  width: number,
-  height: number,
-  phase: number,
-  running: boolean,
-) {
+function surface(width: number, height: number, phase: number) {
   const points: Point[] = [];
-  const rows = running ? 66 : 52,
+  const rows = 52,
     columns = Math.ceil(width / 3.1);
-  const sweep = phase * (running ? 0.66 : 0.23);
+  const sweep = phase * 0.23;
   for (let j = 0; j < rows; j++) {
     const z = j / (rows - 1);
     const turn = z * tau;
@@ -81,37 +77,83 @@ export function Signal({
 }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const lastPoints = useRef<Point[]>([]);
+  const live = useRef({ tracks, focus });
+  const redraw = useRef<(() => void) | undefined>(undefined);
+  // Streaming updates should never reset the canvas or its animation clock.
+  useLayoutEffect(() => {
+    live.current = { tracks, focus };
+    redraw.current?.();
+  }, [tracks, focus]);
   useLayoutEffect(() => {
     const canvas = ref.current!;
     if (reveal && onComplete)
-      return formSheet(canvas, lastPoints.current, onComplete, tracks?.mix);
+      return formSheet(
+        canvas,
+        lastPoints.current,
+        onComplete,
+        live.current.tracks?.mix,
+      );
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let raf = 0,
       last = -100;
     let field: ReturnType<typeof particleInk>;
-    let layers: ReturnType<typeof bands>;
+    let layers: ReturnType<typeof bands> = [];
+    let pairs: ReturnType<typeof matchWaves> | undefined;
+    let sampled: Tracks | undefined;
+    const mounted = performance.now();
+    let mixed: number | undefined, separated: number | undefined;
     const draw = (t: number) => {
       const { width: w, height: h } = field;
-      const dots = layers.length
-        ? ribbon(layers, w, h, t / 1000, focus)
-        : surface(w, h, t / 1000, running);
-      lastPoints.current = dots;
-      const beam = 0.5 + 0.42 * Math.sin(t * 0.0012);
-      if (running && !layers.length) {
-        for (const p of dots) {
-          const distance = Math.abs(beam - p.x / w);
-          const pulse = Math.exp(-distance * 24);
-          p.alpha *= 0.66 + 1.8 * pulse;
-          p.y += h * 0.036 * Math.sin((28 * p.x) / w + t * 0.003) * pulse;
-          p.size += 0.55 * pulse;
-        }
+      const { tracks, focus } = live.current;
+      if (sampled !== tracks) {
+        // The mix is complete on first receipt. Stem frames only extend
+        // the other layers, so keep the same particle destinations.
+        if (sampled?.mix?.length !== tracks?.mix?.length) pairs = undefined;
+        sampled = tracks;
+        const light = document.documentElement.dataset.theme === "light";
+        layers = bands(tracks ?? {}, w, light);
+        if (layers.length) mixed ??= reduced.matches ? t - morphMs - 650 : t;
+        if (layers.length > 1) separated ??= reduced.matches ? t - 650 : t;
       }
+      const progress = !layers.length
+        ? 0
+        : reduced.matches
+          ? 1
+          : (t - mixed!) / morphMs;
+      const stems =
+        separated == null
+          ? 0
+          : reduced.matches
+            ? 1
+            : ease((t - Math.max(separated, mixed! + morphMs * 0.78)) / 650);
+      const time = reduced.matches ? 0 : t / 1000;
+      let dots = ribbon(layers, w, h, time, focus, stems);
+      if (progress < 1) {
+        const wave = surface(w, h, time);
+        if (running && !reduced.matches) {
+          const beam = 0.5 + 0.42 * Math.sin(t * 0.0012);
+          const strength = ease((t - mounted) / 650);
+          for (const p of wave) {
+            const pulse = Math.exp(-Math.abs(beam - p.x / w) * 24) * strength;
+            p.alpha *= 1 - 0.34 * strength + 1.8 * pulse;
+            p.y += h * 0.036 * Math.sin((28 * p.x) / w + t * 0.003) * pulse;
+            p.size += 0.55 * pulse;
+          }
+        }
+        if (layers.length) {
+          pairs ??= matchWaves(wave, dots, w);
+          dots = morphWave(wave, dots, pairs, h, progress);
+        } else dots = wave;
+      } else {
+        pairs = undefined;
+      }
+      lastPoints.current = dots;
       field.draw(dots);
     };
     function frame(t: number) {
-      if (t - last > (running ? 33 : 54)) {
+      if (t - last >= (running ? 32 : 54)) {
         draw(t);
         last = t;
       }
@@ -122,15 +164,17 @@ export function Signal({
       cancelAnimationFrame(raf);
       if (!inView || !canvas.clientWidth || !canvas.clientHeight) return;
       field = particleInk(canvas, ctx);
-      layers = bands(
-        tracks ?? {},
-        field.width,
-        document.documentElement.dataset.theme === "light",
-      );
-      draw(reduced.matches ? 0 : performance.now());
+      layers = [];
+      pairs = undefined;
+      sampled = undefined;
+      draw(performance.now());
       if (!reduced.matches && !document.hidden)
         raf = requestAnimationFrame(frame);
     };
+    redraw.current = () => {
+      if (reduced.matches && inView && field) draw(performance.now());
+    };
+    start();
     const visibility = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting !== inView) {
         inView = entry.isIntersecting;
@@ -148,6 +192,7 @@ export function Signal({
     reduced.addEventListener("change", start);
     document.addEventListener("visibilitychange", start);
     return () => {
+      redraw.current = undefined;
       cancelAnimationFrame(raf);
       visibility.disconnect();
       resize.disconnect();
@@ -155,7 +200,7 @@ export function Signal({
       reduced.removeEventListener("change", start);
       document.removeEventListener("visibilitychange", start);
     };
-  }, [running, reveal, onComplete, tracks, focus]);
+  }, [running, reveal, onComplete]);
   return (
     <canvas
       ref={ref}

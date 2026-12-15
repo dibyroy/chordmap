@@ -17,7 +17,18 @@ export function preferences(key: string, small: boolean) {
       : 0;
   const choice = (n: unknown, options: number[], fallback: number) =>
     typeof n === "number" && options.includes(n) ? n : fallback;
+  const sectionAnchors: Record<number, number> = {};
+  for (const [start, time] of Object.entries(data.sectionAnchors ?? {})) {
+    if (
+      Number.isFinite(+start) &&
+      typeof time === "number" &&
+      Number.isFinite(time) &&
+      time >= +start
+    )
+      sectionAnchors[+start] = time;
+  }
   return {
+    sectionAnchors,
     shift: integer(data.shift, -12, 12),
     capo: integer(data.capo, 0, 12),
     size: choice(data.size, sizes, small ? 17 : 19),

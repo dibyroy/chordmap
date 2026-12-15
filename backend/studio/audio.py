@@ -11,7 +11,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import resample_poly
 
-from . import languages
+from . import chordformer, languages
 
 SR = 44100
 LIMIT = 1200
@@ -20,12 +20,13 @@ HINDI_MODEL = "collabora/faster-whisper-small-hindi"
 HINDI_REVISION = "92e09a8982af971cf2033ed592d4ef8b249baad2"
 USE_HINDI = os.getenv("CHORDMAP_HINDI", "1" if MODEL == "small" else "0") == "1"
 DEVICE = os.getenv("CHORDMAP_DEVICE", "cpu")
+ASR_DEVICE = os.getenv("CHORDMAP_ASR_DEVICE", DEVICE)
 SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
 
 
 def config(mode="auto"):
     extra = f":hi-{HINDI_REVISION[:8]}" if USE_HINDI and mode in ("auto", "hi") else ""
-    return f"v19:{Path(MODEL).name}:{DEVICE}:{SEPARATE}:{mode}{extra}"
+    return f"{chordformer.engine()}:pulse3:{Path(MODEL).name}:{DEVICE}:{ASR_DEVICE}:{SEPARATE}:{mode}{extra}"
 
 
 def ffmpeg(file, *args):
@@ -154,7 +155,7 @@ def separate(x, folder, stage, *, on_chunk=None):
 def whisper(name=MODEL):
     from faster_whisper import WhisperModel
 
-    cuda = DEVICE == "cuda"
+    cuda = ASR_DEVICE == "cuda"
     local = Path.home() / ".cache" / "chordmap" / name
     return WhisperModel(
         str(local) if local.is_dir() else name,
@@ -177,10 +178,26 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
     mixed = mode == "mixed"
     language = None if mode in ("auto", "mixed") else mode
     model = None
+    alternate = None
+
+    def compare(codes, clips):
+        nonlocal alternate
+        try:
+            chosen = languages.compare_languages(model, codes, clips, progress)
+        except (RuntimeError, ValueError):
+            # A failed optional probe must not discard the main transcription.
+            return codes[0]
+        alternate = next(code for code in codes if code != chosen)
+        # Some regional languages have no Whisper token. Keep Hindi as a
+        # fallback only for ambiguous choices with extensive looping.
+        if set(codes) <= {"pa", "sd", "ur"} and "hi" in model.supported_languages:
+            alternate = "hi"
+        return chosen
+
     if mode == "auto":
         model = whisper()
         if len(model.supported_languages) > 1:
-            language = languages.detect(model, signal, warnings)
+            language = languages.detect(model, signal, warnings, compare=compare)
     hindi = USE_HINDI and language == "hi"
     if hindi:
         try:
@@ -201,8 +218,86 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
     # context validated with the separate English CTC provider.
     independent = mixed or (language is not None and language != "en")
     clips = (
-        languages.phrase_windows(signal) if independent and vocals is not mix else "0"
+        languages.phrase_windows(signal, max_seconds=16)
+        if independent and vocals is not mix
+        else "0"
     )
+    before = len(warnings)
+    words, detected = _decode_vocals(
+        signal,
+        vocals,
+        mix,
+        model,
+        language,
+        clips,
+        warnings,
+        progress,
+        on_words,
+        independent=independent,
+        mixed=mixed,
+        hindi=hindi,
+    )
+    if mixed:
+        return words, "mul"
+    # Retry at most once, only after an ambiguous automatic choice produces
+    # extensive loops. Never replay rejected candidates in the live preview.
+    if independent and alternate and languages.repeated_fraction(words) >= 0.12:
+        if progress:
+            progress("Transcribing vocals · checking repeated syllables", None)
+        retry_warnings = []
+        try:
+            other = whisper()
+            retry, candidate = _decode_vocals(
+                signal,
+                vocals,
+                mix,
+                other,
+                alternate,
+                clips,
+                retry_warnings,
+                progress,
+                None,
+                independent=True,
+                mixed=False,
+                hindi=False,
+            )
+            if languages.better_retry(words, retry):
+                warnings[before:] = retry_warnings
+                warnings.append(
+                    "Retried unclear vocals in another language. Check the spelling and sung language."
+                )
+                words, detected, model = retry, candidate, other
+        except (RuntimeError, ValueError):
+            warnings.append("Could not recheck repeated vocals. Kept the first pass.")
+    try:
+        if progress:
+            progress("Checking vocal gaps", None)
+        words = recover_repeats(words, signal, vocals, mix, detected, model=model)
+    except (RuntimeError, ValueError):
+        warnings.append(
+            "Could not check gaps for repeated vocals. Kept the first transcription."
+        )
+    return words, detected
+
+
+def _decode_vocals(
+    signal,
+    vocals,
+    mix,
+    model,
+    language,
+    clips,
+    warnings,
+    progress,
+    on_words,
+    *,
+    independent,
+    mixed,
+    hindi,
+):
+    def rms(y):
+        return np.sqrt(np.mean(y * y) + 1.0e-12)
+
     segments, info = model.transcribe(
         signal,
         task="transcribe",
@@ -210,14 +305,13 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
         multilingual=mixed,
         clip_timestamps=clips,
         beam_size=3 if hindi else 5,
-        no_repeat_ngram_size=36 if hindi else 0,
         word_timestamps=True,
         condition_on_previous_text=not independent,
         temperature=0,
         vad_filter=False,
         hallucination_silence_threshold=2.0,
     )
-    if mode == "auto" and language is None and info.language_probability < 0.55:
+    if not mixed and language is None and info.language_probability < 0.55:
         warnings.append("Language is uncertain. Reanalyze with a lyric language.")
     words = []
     reported = 0
@@ -241,7 +335,21 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
         tokens = s.words or []
         if not tokens and s.text.strip():
             # Preserve observed text if the provider returned only segment times.
-            pieces = s.text.split()
+            pieces = [
+                t
+                for t in s.text.split()
+                if len(t) <= 500
+                and (
+                    not independent
+                    or (
+                        "\ufffd" not in t
+                        and not languages.looped(t)
+                        and any(c.isalnum() for c in t)
+                    )
+                )
+            ]
+            if not pieces:
+                continue
             end = min(s.end, len(mix) / SR)
             step = (end - s.start) / len(pieces)
             words.extend(
@@ -255,7 +363,7 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
                 for i, t in enumerate(pieces)
             )
             if on_words and len(words) > previous:
-                on_words(words, previous)
+                on_words(words, previous, "mul" if mixed else info.language)
             continue
         if (
             len(tokens) > 12
@@ -266,7 +374,23 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
                 f"Unreliable repeated syllables at {int(s.start)}s. Review this passage."
             )
             continue
-        for w in tokens:
+        for i, w in enumerate(tokens):
+            if independent:
+                # Collapsed loops can carry near-perfect probability. Keep
+                # distinct words and real, timed repeats around the glitch.
+                text = w.word.strip()
+                if (
+                    "\ufffd" in text
+                    or not any(c.isalnum() for c in text)
+                    or languages.looped(text)
+                ):
+                    continue
+                if w.end <= w.start and any(
+                    languages.normalized(tokens[j].word) == languages.normalized(text)
+                    for j in (i - 1, i + 1)
+                    if 0 <= j < len(tokens)
+                ):
+                    continue
             if (
                 not w.word.strip()
                 or w.start >= len(mix) / SR
@@ -283,20 +407,10 @@ def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=No
                     alignment="whisper" if w.end > w.start else "estimated",
                 )
             )
+        if independent and len(words) > previous:
+            languages.repair_collapsed(words, previous, min(s.end, len(mix) / SR))
         if on_words and len(words) > previous:
-            on_words(words, previous)
-    if mixed:
-        # The first detected language cannot describe the whole track. Do
-        # not apply a single-language aligner or prompt to later sections.
-        return words, "mul"
-    try:
-        if progress:
-            progress("Checking vocal gaps", None)
-        words = recover_repeats(words, signal, vocals, mix, info.language, model=model)
-    except (RuntimeError, ValueError):
-        warnings.append(
-            "Could not check gaps for repeated vocals. Kept the first transcription."
-        )
+            on_words(words, previous, "mul" if mixed else info.language)
     return words, info.language
 
 

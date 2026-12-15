@@ -86,6 +86,75 @@ test("allows an explicit new beat one and an override", () => {
   expect(m.measures[2].beats).toEqual([2.5, 3, 3.5]);
   expect(a.downbeats).toEqual([0, 2, 4]);
 });
+test("a splice can shorten a bar and reset the count throughout the sheet", () => {
+  const a = song();
+  a.downbeats = [0, 2, 3, 5, 7];
+  const { measures } = meterPlan(a);
+  expect(measures.map((m) => m.start)).toEqual(a.downbeats);
+  expect(measures.map((m) => m.number)).toEqual([1, 2, 3, 4, 5]);
+  expect(measures[1].beats).toEqual([2, 2.5]);
+  expect(measures[1].partial).toBe(true);
+  expect(measures.flatMap((m) => m.beats)).toEqual(a.beats);
+  expect(progressAt(measures[2], 3.25)).toEqual({ beat: 0, fraction: 0.125 });
+  expect(meterPlan(a, "3/4").measures[1].beats).toEqual([1.5, 2, 2.5]);
+  expect(meterPlan(a, "", 0).measures.map((m) => m.start)).toEqual([
+    0, 2, 4, 6,
+  ]);
+  a.words = [
+    {
+      start: 3.01,
+      end: 3.24,
+      text: "one",
+      line: true,
+      alignment: "estimated",
+      confidence: null,
+    },
+  ];
+  const sheet = practiceSheet(a, measures, a.beats);
+  const cells = sheet.flatMap((s) => s.rows.flatMap((r) => r.cells));
+  expect(
+    cells.find((c) => c.measure?.start === 3)?.vocals?.[0][0].text.trim(),
+  ).toBe("one");
+});
+
+test("manual corrections are independent across tempo sections", () => {
+  const a = song();
+  a.tempoMap = [
+    { start: 0, bpm: 120 },
+    { start: 2, bpm: 96 },
+    { start: 6, bpm: 117 },
+  ];
+  a.downbeats = [0, 2, 4, 6];
+  const starts = (anchors: Record<number, number>) =>
+    meterPlan(a, "", undefined, 0, anchors)
+      .measures.filter((m) => !m.pickup)
+      .map((m) => m.start);
+  expect(starts({ 2: 4.56 })).toEqual([0, 2, 2.5, 4.5, 6]);
+  expect(starts({ 2: 4.56, 6: 6.57 })).toEqual([0, 2, 2.5, 4.5, 6.5]);
+  expect(starts({ 6: 6.57 })).toEqual([0, 2, 4, 6, 6.5]);
+  expect(starts({})).toEqual(a.downbeats);
+});
+
+test("uses the opening pulse for a count-in before a long faster passage", () => {
+  const a = song();
+  a.beats = [
+    1.6,
+    2.4,
+    3.2,
+    4,
+    4.8,
+    5.6,
+    6.4,
+    7.2,
+    8,
+    ...Array.from({ length: 32 }, (_, i) => 8.4 + i * 0.4),
+  ];
+  a.duration = 21.2;
+  a.downbeats = [1.6, 4.8, 8, 9.6];
+  const { measures } = meterPlan(a);
+  expect(measures[0].beats).toHaveLength(2);
+  expect(measures[1].number).toBe(1);
+});
 test("falls back to tempo when beat tracking fails", () => {
   const a = song(null);
   a.beats = [];

@@ -4,7 +4,22 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import resample_poly
 
-from . import arrangement, cadence, changes, downbeat, phrasing, recognizer, recurring, resolution, tonality, voicing
+from . import (
+    arrangement,
+    cadence,
+    changes,
+    chordformer,
+    downbeat,
+    phrasing,
+    pulse,
+    recognizer,
+    recurring,
+    refinement,
+    resolution,
+    tempo as tempo_tracker,
+    tonality,
+    voicing,
+)
 from .audio import SR
 
 NOTES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
@@ -126,7 +141,7 @@ def weak_accompaniment(mix, harmony):
     return harmony is not None and 0 < np.std(harmony) < 0.055 * np.std(mix)
 
 
-def detect(mix, harmony=None, bass=None):
+def detect(mix, harmony=None, bass=None, *, heads=None, enhance=False):
     raw, low, presence, midi = evidence(mix, include_notes=True)
     return decode_chords(
         raw,
@@ -137,6 +152,8 @@ def detect(mix, harmony=None, bass=None):
         harmony,
         bass,
         weak=weak_accompaniment(mix, harmony),
+        heads=heads,
+        enhance=enhance,
     )
 
 
@@ -175,7 +192,8 @@ def attenuate_pair(raw, low, midi, pair):
 
 
 def decode_chords(
-    raw, low, presence, midi, duration, harmony=None, bass=None, *, weak=False
+    raw, low, presence, midi, duration, harmony=None, bass=None, *, weak=False,
+    heads=None, enhance=False,
 ):
     # Silence or a missing stem cannot corroborate the mix. In particular
     # an empty bass track must not create false disagreement review flags.
@@ -264,6 +282,12 @@ def decode_chords(
         - scores.max(axis=1, keepdims=True)
         + 0.036 * constraint * np.maximum(acoustic, -8)
     )
+    use_stems = harmony is not None and bass is not None and duration >= 3 and not weak
+    if enhance and use_stems and heads is not None:
+        local_path_scores = scores.copy()
+    if heads is not None:
+        votes = chordformer.votes(heads, VOCAB, cosine.max(1))
+        scores += votes - votes.max(axis=1, keepdims=True)
     scores += 0.9
     energy = raw.max(1)
     silent = (energy < max(0.0005, np.percentile(energy, 90) * 0.025)) | (
@@ -276,7 +300,6 @@ def decode_chords(
     original = arrangement.sequence(scores, cost)
     path = tonality.refine(original, scores, cost, chroma, VOCAB, DT)
     pedal = np.full(len(path), -1)
-    use_stems = harmony is not None and bass is not None and duration >= 3 and not weak
     if use_stems:
         upper = arrangement.register(harmony, 43, 72, RATE, HOP, extend=True)
         lower = arrangement.register(bass, 28, 54, RATE, HOP)
@@ -314,6 +337,37 @@ def decode_chords(
         )
         if has_bass:
             cadence.recover(path, pedal, scores, chroma, upper, lower, VOCAB, DT)
+    if enhance:
+        high = changes.shares(upper) if use_stems else changes.shares(raw)
+        bass_share = changes.shares(lower) if use_stems and has_bass else None
+        if bass_share is not None and heads is not None:
+            local_path_scores += 0.9
+            local_path_scores[silent] = 0
+            refinement.recover(
+                path,
+                pedal,
+                np.column_stack([local_path_scores, scores[:, -1]]),
+                cost,
+                high,
+                bass_share,
+                presence,
+                heads,
+                VOCAB,
+                SHAPES,
+                DT,
+                original,
+            )
+        if use_stems and heads is not None:
+            # With little isolated bass, use the low mix register only for
+            # patterns already observed elsewhere in the same arrangement.
+            observed = bass_share if has_bass else changes.shares(low)
+            if not has_bass:
+                refinement.walking_bass(
+                    path, pedal, high, observed, presence, heads[1][:, 1:], VOCAB, DT
+                )
+            refinement.restore_links(
+                path, pedal, observed, presence, heads, VOCAB, DT
+            )
     inversions = bass_path(path, presence)
     if np.any(pedal >= 0):
         roots_by_state = np.array([r for r, q in VOCAB] + [-1])
@@ -362,6 +416,10 @@ def decode_chords(
                 bottom = NOTES[idx]
             if bottom and quality == "maj7" and (NOTES.index(bottom) - r) % 12 == 11:
                 bottom = "C C# D D# E F F# G G# A A# B".split()[(r - 1) % 12]
+            if enhance and not weak:
+                quality = refinement.eleventh(
+                    a, b, r, quality, high, chroma, midi, heads, DT, bass_share
+                )
             name = root + quality + ("/" + bottom if bottom else "")
             fit = round(float(cosine[a:b, n].mean()), 3)
             # Offer the next two local interpretations for manual correction.
@@ -439,6 +497,27 @@ def rhythm(mix, drums, *, bass=None, other=None, chords=()):
         if abs(missing) < 0.2 * period and np.max(np.abs(mix[: SR // 8])) > 0.01:
             beats.insert(0, round(max(0.0, float(missing)), 4))
     meter, down = downbeat.estimate(mix, drums, bass, other, chords, beats)
+    alternative = pulse.recover(onset, hop, beats, chords, len(mix) / SR, bass, meter)
+    if alternative is not None:
+        grid, count, tempo = alternative
+        # Recheck the candidate with the bar accent model before switching.
+        signature, bars = downbeat.estimate(mix, drums, bass, other, chords, grid)
+        if signature == f"{count}/4":
+            beats, meter, down = grid, signature, bars
+            bpm, factor = tempo, 1
+    adaptive = tempo_tracker.follow(
+        onset, hop, bpm * factor, drums, bass, chords, len(mix) / SR
+    )
+    if adaptive is not None:
+        grid, sections = adaptive
+        signature, bars = downbeat.estimate(mix, drums, bass, other, chords, grid)
+        return {
+            "tempo": round(60 * (len(grid) - 1) / (grid[-1] - grid[0]), 1),
+            "tempoMap": sections,
+            "beats": grid,
+            "downbeats": bars,
+            "meter": signature,
+        }
     return dict(
         tempo=round(bpm * factor, 1) or None,
         beats=beats,

@@ -3,7 +3,8 @@ from time import perf_counter
 
 import numpy as np
 
-from . import audio, music
+from . import audio, chordformer, languages, music
+from .romanize import display_words, romanize
 from .waves import Envelopes
 
 
@@ -43,11 +44,11 @@ def analyze(
         if live:
             live({"tracks": waves.tracks.copy(), "separated": through / audio.SR})
 
-    def on_words(tokens, previous):
+    def on_words(tokens, previous, detected):
         # Send the last few observed segments, never invented filler.
         lines.append(dict(
             start=tokens[previous]["start"],
-            text=" ".join(w["text"] for w in tokens[previous:])[:220],
+            text=" ".join(romanize(w["text"], detected) for w in tokens[previous:])[:220],
         ))
         live({"lines": lines[-3:], "wordCount": len(tokens)})
 
@@ -81,8 +82,22 @@ def analyze(
     language = None
     if not lyrics:
         mode = "instrumental"
+    chord_options = {}
+    engine = chordformer.engine()
+    if providers.detect is music.detect and engine in ("v21", "v22"):
+        stage("Analyzing harmony with ChordFormer")
+        try:
+            chord_options["heads"] = chordformer.predict(mix, audio.DEVICE)
+            chord_options["enhance"] = engine == "v22"
+        except Cancelled:
+            raise
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            warnings.append(
+                f"ChordFormer failed ({type(exc).__name__}). Used the v20 chord engine. "
+                "Check the five model files and device settings."
+            )
     stage("Detecting chords and bass")
-    chords, chroma = providers.detect(mix, other, bass)
+    chords, chroma = providers.detect(mix, other, bass, **chord_options)
     if music.weak_accompaniment(mix, other):
         warnings.append(
             "Little harmony was isolated from the vocals and bass. Treat chord labels as tentative."
@@ -136,5 +151,12 @@ def analyze(
             warnings.append(
                 f"{'Alignment' if words else 'Transcription'} failed ({type(e).__name__}). Check model availability and retry."
             )
+    # The English aligner can also leave a stack of unplayable zero-length
+    # words on repeated vocals. Only estimate times after it has finished.
+    if any(word["end"] <= word["start"] for word in words):
+        languages.repair_collapsed(words, 0, duration)
+    # Keep the recognizer's own script for gap recovery and alignment.
+    # Wrap lines using the spelling the player will actually show.
+    display_words(words, language)
     stage("Aligning chord sheet")
     return sheet()

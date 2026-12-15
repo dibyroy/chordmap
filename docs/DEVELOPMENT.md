@@ -28,11 +28,19 @@ Set environment variables before starting the app.
 | `CHORDMAP_MODEL` | `small` | Choose a multilingual faster-whisper model such as `large-v3` or a local directory. ChordMap checks `~/.cache/chordmap/<name>` first. Larger models require more memory and disk space. |
 | `CHORDMAP_HINDI` | `1` for `small`, otherwise `0` | Set to `0` to use only the multilingual model. The offline Hindi checkpoint directory is `~/.cache/chordmap/collabora/faster-whisper-small-hindi`. |
 | `CHORDMAP_DEVICE` | `cpu` | Choose `mps` for separation on supported Apple hardware or `cuda` with a compatible GPU environment. |
+| `CHORDMAP_ASR_DEVICE` | Same as `CHORDMAP_DEVICE` | Override the device for Whisper only. Set to `cuda` with compatible cuBLAS and cuDNN to use the GPU for lyrics while keeping PyTorch on CPU. |
 | `CHORDMAP_STEMS` | `1` | Set to `0` to analyze the full mix without separating instruments. |
+| `CHORDMAP_ENGINE` | `v22` if the ChordFormer model directory exists, otherwise `v20` | Choose `v20` for the original detector, `v21` for the initial ChordFormer blend, or `v22` for elevenths, moving bass and short chord recovery. Whisper settings are independent. |
 | `CHORDMAP_DATA` | `data/library` | Set an absolute path to use a different library directory. |
 | `CHORDMAP_SAMPLES` | `1` | Set to `0` before creating a library to start with an empty catalog. |
 | `CHORDMAP_HOST` | `127.0.0.1` | Address for the local server. |
 | `PORT` | `3000` | Select a different port if the default is busy. |
+
+### Optional ChordFormer setup
+
+Versions 21 and 22 share the same five checkpoints. Put the `.best.sdict` files from the [pinned ChordFormer research release](https://github.com/mwaseemrandhawa/ChordFormer/tree/3da11c078c802b3f5a2ff0f6f8ec184a41537844/cache_data) directly under `data/models/chordformer/` at the repository root. Keep the original names, from `chordformer_head16(1.0,1.0)_s0.best.sdict` through `_s4.best.sdict`. The files total about 368 MB. See [model credits](NOTICES.md). The checkout ignores the weights and the app never fetches them automatically.
+
+Restart the server after changing models. Reanalyze a song to hear it with the new sheet. Existing saved sheets and edits stay in the library. The ChordFormer stage uses the same PyTorch device as separation and runs on CPU with the locked dependencies. ChordMap verifies each SHA-256 before loading weights. If a fold is missing, corrupt or fails to load, the app warns you and uses the original detector. Evaluations reject these fallback results.
 
 ### Optional GPU setup
 

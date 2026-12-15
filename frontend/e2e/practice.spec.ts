@@ -253,6 +253,7 @@ test("offers languages on upload and on a saved sheet without overwriting it on 
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(picker).toHaveValue("auto");
+  await expect(dialog).toContainText("Roman letters");
   await picker.selectOption("mixed");
   await expect(dialog).toContainText("each passage");
   await picker.selectOption("instrumental");

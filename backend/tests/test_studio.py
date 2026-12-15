@@ -1,3 +1,4 @@
+import json
 import subprocess
 
 import numpy as np
@@ -74,7 +75,9 @@ def test_library(tmp_path, monkeypatch):
         response = c.patch(
             route, json={"score": score.model_dump(), "title": "New title"}
         )
-        assert response.json()["analysis"]["words"][0]["text"] == "नमस्ते"
+        assert response.json()["analysis"]["words"][0]["text"] == "namaste"
+        # Displaying a saved sheet does not migrate the user's stored text.
+        assert json.loads(main.get(items[0]["id"])["edits"])["words"][0]["text"] == "नमस्ते"
         file = tmp_path / items[0]["id"] / "audio.mp3"
         assert (
             c.post(
@@ -82,7 +85,7 @@ def test_library(tmp_path, monkeypatch):
             ).status_code
             == 409
         )
-        assert c.get(route).json()["analysis"]["words"][0]["text"] == "नमस्ते"
+        assert c.get(route).json()["analysis"]["words"][0]["text"] == "namaste"
         assert c.patch(route, json={"restore": True}).json()["analysis"] == original
         assert (
             c.get(route + "/audio", headers={"Range": "bytes=0-255"}).status_code == 206

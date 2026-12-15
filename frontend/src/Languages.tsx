@@ -27,7 +27,10 @@ export function LyricLanguage({ options, value, onChange }: PickerProps) {
     </option>
   );
   return (
-    <label className="language">
+    <label
+      className="language"
+      title="Choose the language being sung. Lyrics appear in Roman letters."
+    >
       <Languages aria-hidden="true" />
       <span>Lyrics</span>
       <select
@@ -82,10 +85,10 @@ export function Reanalyze({
       <LyricLanguage options={options} value={mode} onChange={setMode} />
       <small>
         {mode === "mixed"
-          ? "Detect language separately for each passage. Very short switches can be missed."
+          ? "Detect each passage separately and show the original words in Roman letters. Short switches can be missed."
           : mode === "instrumental"
             ? "Skip lyric transcription and keep the chord progression."
-            : "Transcribe the vocals in their original language. Choose a language if automatic detection missed it."}
+            : "Choose the language being sung. You’ll see the original words spelled out in Roman letters, with no translation."}
       </small>
       <p>
         Your current sheet and edits will be saved. After analysis, use Previous

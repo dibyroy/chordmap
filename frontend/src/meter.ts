@@ -36,6 +36,7 @@ export function meterPlan(
   override = "",
   anchor?: number,
   subdivision = 0,
+  sectionAnchors: Record<number, number> = {},
 ) {
   const stamps = a.beats.filter(
     (t, i, arr) =>
@@ -43,7 +44,7 @@ export function meterPlan(
   );
   const deltas = stamps.slice(1).map((t, i) => t - stamps[i]);
   const period = Math.max(0.1, median(deltas) || 60 / (a.tempo || 100));
-  const marked = a.downbeats.filter((t) => t >= 0 && t < a.duration);
+  let marked = a.downbeats.filter((t) => t >= 0 && t < a.duration);
   const count = median(
     marked.slice(1).map((t, i) => Math.round((t - marked[i]) / period)),
   );
@@ -52,6 +53,36 @@ export function meterPlan(
   const known = meters.includes(a.meter ?? "") ? a.meter : inferred;
   const meter = meters.includes(override) ? override : known || "4/4";
   const [units, denominator] = meter.split("/").map(Number);
+  // In automatic meter, changing beat one in a medley is local. Preserve
+  // the detector's bar starts in every other tempo section, including a
+  // new downbeat after a partial bar.
+  const changes = a.tempoMap;
+  if (
+    !override &&
+    anchor == null &&
+    changes &&
+    changes.length > 1 &&
+    Object.keys(sectionAnchors).length
+  ) {
+    const original = marked.length
+      ? marked
+      : stamps.filter((_, i) => i % units === 0);
+    marked = changes.flatMap(({ start }, index) => {
+      const end = changes[index + 1]?.start ?? a.duration;
+      const inside = (t: number) => t >= start && t < end;
+      const correction = sectionAnchors[start];
+      if (!inside(correction)) return original.filter(inside);
+      const local = stamps.filter(inside);
+      const nearest = local.reduce(
+        (best, t, i) =>
+          Math.abs(t - correction) < Math.abs(local[best] - correction)
+            ? i
+            : best,
+        0,
+      );
+      return local.filter((_, i) => (i - nearest) % units === 0);
+    });
+  }
   const compound = denominator === 8 && units >= 6 && units % 3 === 0;
   const dotted = count === units / 3 || (!count && (a.tempo ?? 100) < 120);
   const pulse =
@@ -68,9 +99,10 @@ export function meterPlan(
   // leading/trailing silence instead of making a single oversized bar.
   const times = stamps.length ? stamps : [marked[0] ?? 0];
   const start = times[0];
-  const leading = Math.floor((start + 0.001) / period);
+  const initial = median(deltas.slice(0, 8)) || period;
+  const leading = Math.floor((start + 0.001) / initial);
   const beats = Array.from({ length: leading }, (_, i) =>
-    Math.max(0, start - (leading - i) * period),
+    Math.max(0, start - (leading - i) * initial),
   );
   beats.push(...times);
   const tail = median(deltas.slice(-8)) || period;
@@ -97,14 +129,24 @@ export function meterPlan(
   // A detected first bar can follow several silent measures. A manual
   // correction later in the song sets the phase, not a new song start.
   const firstBar = anchor == null && marked.length ? origin * pulse : offset;
+  // An edit can leave a short measure before the next song's beat one.
+  // Only split at detected downbeats, never at arbitrary lyric sections.
+  const starts = new Set(!override && anchor == null ? marked : []);
   const measures: Measure[] = [];
+  let number = 0;
   for (let i = 0; i < ticks.length;) {
     const pickup = i < firstBar;
-    const next = i + (i === 0 && offset ? offset : units);
+    let next = i + (i === 0 && offset ? offset : units);
+    for (let j = i + 1; j < next && j < ticks.length; j++) {
+      if (starts.has(ticks[j])) {
+        next = j;
+        break;
+      }
+    }
     const end = ticks[next] ?? a.duration;
     const points = ticks.slice(i, next);
     measures.push({
-      number: pickup ? 0 : 1 + (i - firstBar) / units,
+      number: pickup ? 0 : ++number,
       start: i === 0 ? 0 : ticks[i],
       end,
       beats: points,

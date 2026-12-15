@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Upload,
@@ -58,6 +58,34 @@ function App() {
   const picker = useRef<HTMLInputElement>(null);
   const busy = !!uploading;
   const route = useRef(0);
+  const waveOrigin = useRef<DOMRect | undefined>(undefined);
+  useLayoutEffect(() => {
+    const from = waveOrigin.current;
+    waveOrigin.current = undefined;
+    if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const wave = document.querySelector(".analysisWave .signal");
+    if (!wave) return;
+    const to = wave.getBoundingClientRect();
+    if (!to.width || !to.height) return;
+    // Let the wave move clear of the title before the header appears.
+    document
+      .querySelector(".progress .songhead")
+      ?.animate([{ opacity: 0 }, { opacity: 1 }], {
+        delay: 130,
+        duration: 360,
+        fill: "backwards",
+      });
+    wave.animate(
+      [
+        {
+          transform: `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+          transformOrigin: "0 0",
+        },
+        { transform: "none", transformOrigin: "0 0" },
+      ],
+      { duration: 680, easing: "cubic-bezier(.25,.7,.25,1)" },
+    );
+  }, [active?.id]);
   function report(message: string) {
     setError(message ? { message } : undefined);
   }
@@ -72,6 +100,10 @@ function App() {
     try {
       const song = id ? await api("/" + id) : undefined;
       if (ticket !== route.current || location.hash.slice(1) !== id) return;
+      if (song?.status === "running")
+        waveOrigin.current = document
+          .querySelector(".hero .signal")
+          ?.getBoundingClientRect();
       open(song);
       refresh();
       window.scrollTo(0, 0);
@@ -456,10 +488,11 @@ function App() {
               run downloads model weights.
             </p>
             <p>
-              ChordMap detects the lyric language automatically. Choose a
-              specific language, Mixed languages for switching between passages,
-              or Instrumental to skip vocals. Change this later from Reanalyze
-              in the song menu.
+              ChordMap detects the language and spells the original words in
+              Roman letters so you can sing along. If the words sound wrong,
+              choose Reanalyze and select the language being sung. Use Mixed
+              languages for switches between passages or Instrumental to skip
+              vocals.
             </p>
             <p>
               Click a chord or word to seek. Use Edit to correct timing and
@@ -628,7 +661,11 @@ function App() {
                         <b className="key">{s.key || "—"}</b>
                       </span>
                       <span>
-                        {s.tempo ? Math.round(s.tempo) + " BPM" : "—"}
+                        {s.tempoRange
+                          ? s.tempoRange.join("–") + " BPM"
+                          : s.tempo
+                            ? Math.round(s.tempo) + " BPM"
+                            : "—"}
                       </span>
                     </>
                   ) : (

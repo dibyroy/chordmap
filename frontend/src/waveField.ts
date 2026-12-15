@@ -74,18 +74,21 @@ export function ribbon(
   height: number,
   seconds: number,
   focus?: Track,
+  stems = 1,
 ) {
   const dots: Point[] = [];
   for (const { name, index, color, samples } of layers) {
     const mix = name === "mix";
     const solo = name === focus;
-    const opacity = focus
-      ? solo
-        ? 1
-        : 0.085
-      : mix && layers.length > 1
-        ? 0.54
-        : 1;
+    if (!mix && !stems) continue;
+    const opacity =
+      (focus
+        ? solo
+          ? 1
+          : 0.085
+        : mix && layers.length > 1
+          ? 1 - 0.46 * stems
+          : 1) * (mix ? 1 : stems);
     const rows = mix ? 27 : 9;
     const time = seconds * (0.79 + index * 0.07);
     // Traverse the recorded peaks from bottom to top. Only the density

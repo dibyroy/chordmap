@@ -237,3 +237,4 @@ frontend/playwright-report/
 
 # Private paired audio, reference charts, analyses and evaluation reports
 /data/eval/
+/data/models/

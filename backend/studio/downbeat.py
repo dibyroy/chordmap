@@ -4,6 +4,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from .audio import SR
+from .tempo import best_path
 
 
 def _spectrum(signal, times, period):
@@ -126,6 +127,21 @@ def _vote(evidence, count):
     return np.mean(windows, axis=0)
 
 
+def _phases(evidence, weights, count):
+    """Permit a persistent new bar alignment after a splice or a lost beat."""
+    size = len(evidence) // count
+    if size < 16:
+        return None
+    bars = evidence[: size * count].reshape(size, count, -1)
+    mean = bars.mean(axis=1, keepdims=True)
+    scores = np.clip((bars - mean) / (0.4 + mean), -1, 1.5) @ weights
+    # A fill or a single loud chord cannot pay the cost of a reset.
+    path = best_path(scores, 12.0 * (1 - np.eye(count)))
+    if np.all(path == path[0]):
+        return None
+    return np.repeat(np.r_[path, path[-1]], count)[: len(evidence)]
+
+
 def estimate(mix, drums, bass, other, chords, beats):
     if len(beats) < 12:
         return None, []
@@ -154,10 +170,21 @@ def estimate(mix, drums, bass, other, chords, beats):
     evidence = np.clip(evidence / scale, 0, 1.5)
     options = []
     for count in (3, 4):
-        scores = _vote(evidence, count) @ weights
+        phases = _phases(evidence, weights, count)
+        aligned = evidence
+        if phases is not None:
+            # Score each complete bar relative to its local beat one.
+            aligned = evidence.copy()
+            n = len(times) // count * count
+            i = np.arange(n)
+            aligned[:n] = evidence[i - i % count + (i + phases[:n]) % count]
+        scores = _vote(aligned, count) @ weights
         best, second = np.sort(scores)[-2:][::-1]
-        options.append((best, best - second, count, int(scores.argmax())))
-    (strength, margin, count, phase), runner = sorted(options, reverse=True)
+        phase = int(scores.argmax())
+        positions = (np.arange(len(times)) - phase) % count
+        indices = np.flatnonzero(positions == (0 if phases is None else phases))
+        options.append((best, best - second, count, indices))
+    (strength, margin, count, indices), runner = sorted(options, reverse=True)
     if strength < 0.16 or margin < 0.065 or strength < 1.15 * runner[0]:
         return None, []
 
@@ -170,6 +197,12 @@ def estimate(mix, drums, bass, other, chords, beats):
     audible = np.flatnonzero(energy > max(1e-5, np.percentile(energy, 90) * 0.05))
     if not len(audible):
         return None, []
-    while phase < audible[0]:
-        phase += count
-    return f"{count}/4", beats[phase::count]
+    # A cut can put two bar starts inside one count-sized window. Resolve
+    # the short measure on the side with the stronger unused accent.
+    extras = []
+    for i in np.flatnonzero(np.diff(indices) > count):
+        candidates = np.array([indices[i] + count, indices[i + 1] - count])
+        extras.append(candidates[(evidence[candidates] @ weights).argmax()])
+    if extras:
+        indices = np.sort(np.r_[indices, extras])
+    return f"{count}/4", [beats[i] for i in indices if i >= audible[0]]

@@ -119,7 +119,7 @@ def test_transcription_updates_only_for_accepted_segments(monkeypatch):
     samples = np.ones(audio.SR * 4, dtype="float32")
     chunks = []
     audio.transcribe(samples, samples, [], mode="en",
-                     on_words=lambda tokens, n: chunks.append([t["text"] for t in tokens[n:]]))
+                     on_words=lambda tokens, n, lang: chunks.append([t["text"] for t in tokens[n:]]))
     assert chunks == [["one", "two"], ["three"]]
 
 

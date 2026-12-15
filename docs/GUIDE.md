@@ -16,6 +16,14 @@ Choose a lyric mode before you upload. It applies to the whole batch and resets 
 
 If the app picks the wrong language, open the song menu and choose **Reanalyze**. For example, selecting Hindi can help when a song is mistaken for Urdu or English.
 
+### Lyrics in Roman letters
+
+ChordMap shows the original words in Roman letters during analysis, playback, editing, and export. For example, Hindi नमस्ते appears as *namaste*. ChordMap spells the words phonetically without translating them. It preserves words already written in Latin letters, including accents. Spelling is approximate, especially for regional dialects, unwritten vowels, and mixed-language passages. You can fix individual words in **Edit**.
+
+When language detection is uncertain, ChordMap compares transcriptions of vocal passages and can retry a result dominated by repeated syllables. [Read the listening checks and limitations](ACCURACY.md).
+
+Older sheets also show Roman letters when opened. Their saved originals stay intact. Use **Reanalyze** to run the improved recognizer. The initial words can change while ChordMap checks for missed or repeated phrases.
+
 ## Follow the analysis
 
 Songs are processed one at a time. You can return to the library while a song is in the queue. If an upload fails temporarily, **Retry upload** resends only the affected files.
@@ -47,9 +55,15 @@ Each waveform uses its own scale. Use them to compare timing. To add stems to an
 
 **Full chords** shows the original chart. **Rhythm** favors recurring major and minor shapes for accompaniment. **Simplify** removes extensions and slash bass notes. **Transpose** changes the written key. **Capo** shows the shapes to play at the selected fret. These controls leave the audio unchanged.
 
+With the [v22 engine](DEVELOPMENT.md#optional-chordformer-setup), **Full chords** can show `add11`, `11`, `m11` and `maj11`. Select the chord for fingerings and use **Hear** to audition it. In **Rhythm**, Badd11 becomes B, F♯m11 becomes F♯m, and B11 becomes B7. A slash still tells you which bass note to play. For example, F/A → F/C → F keeps the same guitar chord over A, C and F in the bass.
+
 The capo suggestion compares frets 0 through 7 by how much of the song you can play with common open shapes. The browser remembers your choices, including speed, chart layout, and text size, for each recording.
 
 ### Correct the beat grid
+
+When ChordMap detects sustained tempo changes, the library shows a BPM range. The BPM beside the song title follows playback. Open it to jump to a tempo section. Small triangles above the playback waveform mark the same changes. These estimates describe the recording at normal speed. A gradual tempo change can produce several entries, and two songs at the same tempo can share an entry.
+
+In **Auto** meter, the player follows detected bar starts throughout the recording. A cut can leave a partial bar before the next beat one. On a song with a tempo menu, **Set beat 1** and **Reset beat 1** apply only to the current tempo section. An explicit meter overrides automatic bar resets and uses a single count for the whole recording.
 
 ChordMap estimates 3/4 or 4/4. A question mark indicates an uncertain estimate. Choose **Meter** to set a different time signature. In compound meters, use **Pulse** to tell ChordMap whether each tracked pulse represents a dotted quarter note or an eighth note.
 

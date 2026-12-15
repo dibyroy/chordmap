@@ -16,7 +16,7 @@ const phases = ["Audio", "Stems", "Chords", "Lyrics", "Sheet"];
 function phaseFor(stage: string) {
   if (/separator|separating|saved stems/i.test(stage)) return 1;
   if (/transcribing|aligning english|vocal gaps/i.test(stage)) return 3;
-  if (/detecting chords|beats/i.test(stage)) return 2;
+  if (/detecting chords|chordformer|beats/i.test(stage)) return 2;
   if (/chord sheet/i.test(stage)) return 4;
   return 0;
 }

@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from studio import audio, languages
+from studio.romanize import display_words
 from studio.run import Cancelled, analyze
 from studio.schema import Analysis, Update
 from . import stems
@@ -34,6 +35,7 @@ mutex = threading.RLock()
 @dataclass
 class Job:
     mode: str
+    stage: str = "Queued"
     started: float = field(default_factory=time.time)
     through: float | None = None
     draft: Analysis | None = None
@@ -135,6 +137,7 @@ def public(row, detail=False, feed=False):
             job = jobs.get(row["id"])
             if job:
                 row.update(
+                    stage=job.stage,
                     started=job.started,
                     through=job.through,
                     lyric_mode=job.mode,
@@ -158,11 +161,16 @@ def public(row, detail=False, feed=False):
         row.update(
             key=analysis["key"], tempo=analysis["tempo"], language=analysis["language"]
         )
+        if analysis.get("tempoMap"):
+            bpms = [s["bpm"] for s in analysis["tempoMap"]]
+            row["tempoRange"] = [min(bpms), max(bpms)]
         # Use the same peaks as the practice player for library previews.
         peaks = analysis["waveform"]
         row["peaks"] = [max(peaks[i : i + 10]) for i in range(0, len(peaks), 10)]
         if detail:
             row["analysis"] = {**analysis, **json.loads(edits or "{}")}
+            # Render older sheets and edits without rewriting stored originals.
+            display_words(row["analysis"]["words"], analysis["language"])
             row["stems"] = (ROOT / row["id"] / "stems.wav").is_file()
     return row
 
@@ -185,11 +193,13 @@ def worker(key, token):
     folder = ROOT / key
 
     def checkpoint(stage, through=None):
-        with mutex, database() as db:
+        # Progress is ephemeral, just like the live waveform. A polling
+        # reader must never be able to abort transcription by locking a write.
+        with mutex:
             if jobs.get(key) is not token:
                 raise Cancelled()
+            token.stage = stage
             token.through = through
-            db.execute("UPDATE songs SET stage=? WHERE id=?", (stage, key))
 
     def live(update):
         # Replace snapshots instead of mutating values held by an SSE reader.
@@ -271,10 +281,9 @@ def check_mode(mode):
 @app.get("/api/songs")
 def library():
     with database() as db:
-        return [
-            public(dict(r))
-            for r in db.execute("SELECT * FROM songs ORDER BY added DESC")
-        ]
+        rows = db.execute("SELECT * FROM songs ORDER BY added DESC").fetchall()
+    # Release the read transaction before public() takes the job mutex.
+    return [public(dict(r)) for r in rows]
 
 
 @app.post("/api/songs")
@@ -448,7 +457,10 @@ def keep_chords(key: str):
         job = jobs.get(key)
         if not job or not job.draft or get(key)["status"] != "running":
             raise HTTPException(409, "The chord preview is no longer active.")
-        draft = job.draft.model_copy(update={"config": audio.config("instrumental")})
+        config = audio.config("instrumental")
+        if job.draft.config.endswith(":fallback"):
+            config += ":fallback"
+        draft = job.draft.model_copy(update={"config": config})
         replace_sheet(db, key, draft, "instrumental")
         db.commit()
         jobs.pop(key)

@@ -1,5 +1,44 @@
 import { expect, test } from "vitest";
 import { bands, colors, ribbon } from "./waveField";
+import { matchWaves, morphWave } from "./waveTransition";
+
+test("upload keeps moving particles local and lands on the exact audio peaks", () => {
+  const source = [10, 30, 50].map((y) => ({ x: 2, y, size: 1, alpha: 1 }));
+  const target = [{ x: 5, y: 80, size: 2, alpha: 1 }];
+  const pairs = matchWaves(source, target, 100);
+  const frame = (t: number) => morphWave(source, target, pairs, 100, t);
+  expect(frame(0)).toBe(source);
+  expect(frame(1)).toBe(target);
+  const halfway = frame(0.38);
+  expect(halfway.map((p) => p.y)).toEqual([45, 55, 65]);
+  expect(halfway.map((p) => p.alpha)).toEqual([1, 0.5, 0.5]);
+  target[0].y = 90;
+  expect(frame(0.38)[0].y).toBe(50);
+  expect(frame(0.99)).toEqual(target);
+});
+
+test("silent columns fade away while new peaks grow without a flash", () => {
+  const from = [{ x: 4, y: 10, alpha: 1, size: 2 }];
+  const to = [{ x: 80, y: 70, alpha: 1, size: 2 }];
+  const pairs = matchWaves(from, to, 100);
+  const frame = (t: number) => morphWave(from, to, pairs, 100, t);
+  expect(frame(0.01)).toHaveLength(1);
+  expect(frame(0.5).map((p) => p.x)).toEqual([4, 80]);
+  expect(frame(0.5).every((p) => p.alpha > 0 && p.alpha < 1)).toBe(true);
+  expect(frame(0.99)).toEqual(to);
+});
+
+test("receiving stems leaves the mix intact until the stems fade in", () => {
+  const mix = [-6, 4, -2, 1];
+  const solo = ribbon(bands({ mix }, 100, false), 100, 100, 0);
+  const layers = bands({ mix, bass: mix }, 100, false);
+  const fade = (t: number) => ribbon(layers, 100, 100, 0, undefined, t);
+  expect(fade(0)).toEqual(solo);
+  expect(fade(0.5)[0].alpha).toBeCloseTo(
+    (solo[0].alpha + fade(1)[0].alpha) / 2,
+  );
+  expect(fade(0.5).at(-1)!.alpha).toBeCloseTo(fade(1).at(-1)!.alpha / 2);
+});
 
 test("the stem ends at the processed bin and silence stays empty", () => {
   const layers = bands(

@@ -211,7 +211,7 @@ def test_private_run_compare_cache_and_html(tmp_path, monkeypatch):
     assert result["summary"]["symbol_sequence"]["delta"] > 0
     assert result["summary"]["close_sequence"]["delta"] > 0
     assert result["tracks"][0]["delta"]["symbol_sequence"] > 0
-    html = (path / "report.html").read_text()
+    html = (path / "report.html").read_text(encoding="utf-8")
     assert "<img src=x>" not in html and "&lt;img src=x&gt;" in html
     assert "one%20%26%20two" in html
     assert "symbol_sequence" in (path / "songs.csv").read_text()

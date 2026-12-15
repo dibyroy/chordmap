@@ -85,6 +85,21 @@ These labels are already at concert pitch. Use adjacent intervals with no overla
 
 ## Compare a change
 
+For the [optional ChordFormer engine](DEVELOPMENT.md#optional-chordformer-setup), install the five checkpoints first. In PowerShell, use the following commands from the project root. They leave the lyric, stem and scoring settings unchanged. Use new run names if these already exist.
+
+```powershell
+$env:CHORDMAP_ENGINE = 'v21'
+python evaluate.py run --fresh --name baseline21
+python evaluate.py run --fresh --name baseline21-test --split test
+$env:CHORDMAP_ENGINE = 'v22'
+python evaluate.py run --fresh --name candidate22 --compare baseline21
+python evaluate.py run --fresh --name candidate22-test --split test --compare baseline21-test
+```
+
+Check the engine prefix in each report. Compare missing, extra and different chords in the close alignment as well as the similarity score. More correct labels can coexist with fewer detected changes. The same commands work for the earlier comparison by substituting `v20` and `v21` and choosing fresh run names.
+
+For the v22 comparison, the scoring rules stay fixed. An eleventh requires the same quality and bass in the chart and prediction. For example, B11 and Badd11 disagree about the seventh. F/A → F/C → F counts as three symbols and one root. Use the root alignment to separate root changes from bass motion.
+
 Make one change at a time on dev. This example isolates the effect of disabling separation.
 
 ```sh

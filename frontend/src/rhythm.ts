@@ -8,7 +8,7 @@ export function rhythmChords(chords: Chord[]) {
     if (
       !root ||
       quality === null ||
-      !/^(|m|maj7|7|m7|maj9|9|m9|add9|6|m6)$/.test(quality)
+      !/^(|m|maj7|7|m7|maj9|9|m9|add9|6|m6|add11|11|m11|maj11)$/.test(quality)
     )
       continue;
     const durations = families.get(root) ?? [0, 0];
@@ -26,8 +26,9 @@ export function rhythmChords(chords: Chord[]) {
         quality = family[1] > family[0] ? "m" : "";
       }
     }
-    if (/^(maj7|maj9|6|add9)$/.test(quality ?? "")) quality = "";
-    if (/^m(6|7|9)$/.test(quality ?? "")) quality = "m";
+    if (/^(maj7|maj9|maj11|6|add9|add11)$/.test(quality ?? "")) quality = "";
+    if (/^m(6|7|9|11)$/.test(quality ?? "")) quality = "m";
+    if (quality === "11") quality = "7";
     const symbol = root
       ? root + (quality ?? "") + (bass ? "/" + bass : "")
       : event.symbol;

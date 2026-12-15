@@ -2,6 +2,8 @@ import { expect, test, vi } from "vitest";
 import { easyCapo, loopRange, nearestBeat, preferences } from "./practiceTools";
 import { checkFirst, rhythmChords } from "./rhythm";
 import { midiNotes } from "./ear";
+import { eleventhVoicings } from "./guitar";
+import { chords } from "@tombatossals/chords-db/lib/guitar.json";
 import { Chord, parse } from "./score";
 import { wavePath } from "./Tracks";
 
@@ -94,6 +96,49 @@ test("synth uses sounding bass, ninths and enharmonic equivalents", () => {
   expect(midiNotes("Abm")).toEqual([44, 56, 59, 63]);
   expect(midiNotes("N.C.")).toEqual([]);
   expect(midiNotes("Amadeup")).toEqual([]);
+});
+
+test("eleventh previews and rhythm shapes keep the specified bass", () => {
+  expect(midiNotes("Badd11")).toEqual([47, 59, 63, 66, 76]);
+  expect(midiNotes("Cm11/Eb")).toEqual([39, 48, 51, 55, 58, 62, 65]);
+  expect(midiNotes("C11")).toEqual([36, 48, 52, 55, 58, 62, 65]);
+  expect(midiNotes("Cmaj11")).toEqual([36, 48, 52, 55, 59, 62, 65]);
+  const raw = ["Badd11", "F#m11/E", "G11", "Cmaj11"].map((s, i) =>
+    c(s, i, i + 1),
+  );
+  expect(rhythmChords(raw).map((ch) => ch.symbol)).toEqual([
+    "B",
+    "F#m/E",
+    "G7",
+    "C",
+  ]);
+  expect(raw[1].symbol).toBe("F#m11/E");
+});
+
+test("all eleventh fingerings sound the required notes in standard tuning", () => {
+  const roots = "C C# D Eb E F F# G Ab A Bb B".split(" ");
+  for (const [pc, root] of roots.entries()) {
+    const key = root.replace("#", "sharp") as keyof typeof chords;
+    for (const quality of ["add11", "11", "m11", "maj11"]) {
+      const db = chords[key].find((s) => s.suffix === quality);
+      const shapes = eleventhVoicings(root, quality, db?.positions ?? []);
+      expect(shapes.length).toBeGreaterThan(0);
+      const required = [0, quality === "m11" ? 3 : 4, 5];
+      if (quality !== "add11") required.push(quality === "maj11" ? 11 : 10);
+      for (const { frets, baseFret } of shapes) {
+        const intervals = frets.flatMap((f, i) =>
+          f < 0
+            ? []
+            : [
+                ([40, 45, 50, 55, 59, 64][i] + (f && f + baseFret - 1) - pc) %
+                  12,
+              ],
+        );
+        expect(intervals).toEqual(expect.arrayContaining(required));
+        expect([...required, 2, 7]).toEqual(expect.arrayContaining(intervals));
+      }
+    }
+  }
 });
 
 test("preferences validate data and survive blocked storage", () => {

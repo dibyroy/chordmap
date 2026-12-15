@@ -20,8 +20,7 @@ def align_lyrics(
     """Transcribe with Whisper then run WhisperX forced alignment.
 
     When `lyrics` is None, Whisper's transcription is used as-is. Non-English
-    audio is automatically translated to English after alignment so that the
-    chord sheet is always in English.
+    words are rendered phonetically in Roman letters after alignment.
     When `lyrics` is provided, it overrides the transcribed text but Whisper's
     segment timestamps anchor the aligner.
 
@@ -68,11 +67,11 @@ def align_lyrics(
     else:
         raw = "\n".join(s["text"].strip() for s in whisper_segments)
         if _has_non_ascii(raw):
-            raw = _transliterate(raw)
+            raw = _transliterate(raw, detected_language)
             # Transliterate the word-level text too — merge() builds the chord
             # sheet from WordTiming.word, not from effective_lyrics.
             timings = [
-                WordTiming(word=_transliterate(t.word), start=t.start, end=t.end)
+                WordTiming(word=_transliterate(t.word, detected_language), start=t.start, end=t.end)
                 for t in timings
             ]
         effective_lyrics = _wrap_long_lines(raw)
@@ -128,14 +127,12 @@ def _has_non_ascii(text: str) -> bool:
     return any(ord(c) > 127 for c in text)
 
 
-def _transliterate(text: str) -> str:
-    """Convert any Unicode script to Latin characters using anyascii.
+def _transliterate(text: str, language: str | None = None) -> str:
+    """Use the same spelling as the studio while preserving line breaks."""
+    import re
+    from studio.romanize import romanize
 
-    Preserves pronunciation (romanization), does not translate meaning.
-    e.g. Tamil "வணக்கம்" → "vanakkam"
-    """
-    from anyascii import anyascii
-    return anyascii(text)
+    return re.sub(r"\S+", lambda match: romanize(match.group(), language), text)
 
 def _map_lyrics_to_segments(
     whisper_segments: list[dict],

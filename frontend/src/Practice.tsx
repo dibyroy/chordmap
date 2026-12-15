@@ -85,6 +85,7 @@ export function Practice({ song, original, more, report }: Props) {
     [meter, setMeter] = useState(prefs.meter),
     [subdivision, setSubdivision] = useState(prefs.subdivision),
     [downbeat, setDownbeat] = useState(prefs.downbeat),
+    [sectionAnchors, setSectionAnchors] = useState(prefs.sectionAnchors),
     [priority, prioritize] = useState(true),
     [size, font] = useState(prefs.size),
     [rate, speed] = useState(prefs.rate);
@@ -108,9 +109,31 @@ export function Practice({ song, original, more, report }: Props) {
     [a],
   );
   const grid = !edit && (gridChoice ?? !a.words.length);
+  const changes = a.tempoMap;
+  const part = changes?.findLast((p) => p.start <= now);
+  const localTempo = part?.bpm;
+  const localCount = !meter && changes && changes.length > 1;
+  const manual = localCount && part ? sectionAnchors[part.start] : downbeat;
+  function alignBeat() {
+    if (!localCount || !part) {
+      setDownbeat(downbeat === undefined ? now : undefined);
+      return;
+    }
+    const anchors = { ...sectionAnchors };
+    if (manual === undefined) anchors[part.start] = now;
+    else delete anchors[part.start];
+    setSectionAnchors(anchors);
+  }
   const plan = useMemo(
-    () => meterPlan(a, meter, downbeat, subdivision),
-    [a, meter, downbeat, subdivision],
+    () =>
+      meterPlan(
+        a,
+        meter,
+        localCount ? undefined : downbeat,
+        subdivision,
+        sectionAnchors,
+      ),
+    [a, meter, localCount, downbeat, subdivision, sectionAnchors],
   );
   const bar = plan.measures.findLast((m) => m.start <= now) ?? plan.measures[0];
   const ticks = useMemo(() => plan.measures.flatMap((m) => m.beats), [plan]);
@@ -203,6 +226,7 @@ export function Practice({ song, original, more, report }: Props) {
           meter,
           subdivision,
           downbeat,
+          sectionAnchors,
           size,
           rate,
           auto,
@@ -223,6 +247,7 @@ export function Practice({ song, original, more, report }: Props) {
     meter,
     subdivision,
     downbeat,
+    sectionAnchors,
   ]);
   const trace = source === "instrumental" ? undefined : a.tracks?.[source];
   const wave = useMemo(
@@ -516,8 +541,14 @@ export function Practice({ song, original, more, report }: Props) {
           (w === word ? " active" : "") +
           (review && weak(w) ? " weak" : "")
         }
-        lang={a.language || undefined}
-        dir="auto"
+        lang={
+          !a.language
+            ? undefined
+            : a.language === "en"
+              ? "en"
+              : a.language + "-Latn"
+        }
+        dir="ltr"
         data-start={w.start}
         data-from={from ?? w.start}
         data-letters={points?.length ? JSON.stringify(points) : undefined}
@@ -622,7 +653,28 @@ export function Practice({ song, original, more, report }: Props) {
             </span>
             <span>
               <Timer />
-              {a.tempo ? Math.round(a.tempo) + " BPM" : "Tempo unknown"}
+              {changes && changes.length > 1 ? (
+                <select
+                  className="tempoMap"
+                  title="Tempo follows the recording. Jump to a tempo change."
+                  aria-label="Jump to tempo change"
+                  value=""
+                  onChange={(e) => seek(Number(e.target.value))}
+                >
+                  <option value="" disabled hidden>
+                    {localTempo} BPM
+                  </option>
+                  {changes.map(({ start, bpm }) => (
+                    <option key={start} value={start}>
+                      {clock(start)} · {bpm} BPM
+                    </option>
+                  ))}
+                </select>
+              ) : a.tempo ? (
+                Math.round(a.tempo) + " BPM"
+              ) : (
+                "Tempo unknown"
+              )}
             </span>
             <span
               title={
@@ -633,7 +685,7 @@ export function Practice({ song, original, more, report }: Props) {
               {plan.estimated ? "?" : ""}
             </span>
             {a.language && a.words.length > 0 && (
-              <span title="Lyric language · Change in Reanalyze">
+              <span title="Lyrics in Roman letters · Change the sung language in Reanalyze">
                 {languageName(a.language)}
                 {a.warnings.some((w) => /language is uncertain/i.test(w))
                   ? "?"
@@ -776,15 +828,16 @@ export function Practice({ song, original, more, report }: Props) {
         )}
         <button
           className="alignBeat"
-          aria-pressed={downbeat !== undefined}
+          aria-pressed={manual !== undefined}
           title={
-            downbeat === undefined
+            (manual === undefined
               ? "Set the nearest beat as beat one"
-              : "Restore the original downbeat"
+              : "Restore the original downbeat") +
+            (localCount ? " in this tempo section" : "")
           }
-          onClick={() => setDownbeat(downbeat === undefined ? now : undefined)}
+          onClick={alignBeat}
         >
-          {downbeat === undefined ? "Set beat 1" : "Reset beat 1"}
+          {manual === undefined ? "Set beat 1" : "Reset beat 1"}
         </button>
         <div className="grow" />
         <label title="Text size">
@@ -1042,6 +1095,7 @@ export function Practice({ song, original, more, report }: Props) {
       <footer>
         <div className="wrap cues">
           <Counter bar={bar} plan={plan} now={now} />
+          {localTempo && <span className="localTempo">{localTempo} BPM</span>}
           {source !== "mix" && (
             <button
               className="cueSource"
@@ -1173,6 +1227,14 @@ export function Practice({ song, original, more, report }: Props) {
                 }}
               />
             )}
+            {changes?.slice(1).map(({ start }) => (
+              <span
+                key={start}
+                className="tempoMark"
+                aria-hidden
+                style={{ left: (start / a.duration) * 100 + "%" }}
+              />
+            ))}
             <i style={{ left: (now / a.duration) * 100 + "%" }} />
             <input
               aria-label="Seek"

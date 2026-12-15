@@ -1,5 +1,83 @@
 # Chord recognition results
 
+## Beat and bar timing
+
+For recordings of at least 36 seconds, ChordMap also checks local tempo in overlapping 16-second windows. A search across candidate tempos rewards consistent pulse spacing and allows sustained changes. When the evidence is strong enough and the estimated tempos span at least 5% between the 10th and 90th percentiles, the beat tracker follows a time-varying tempo. At abrupt changes it checks the spacing on both sides of a candidate cut. The player groups small fluctuations into a shorter list of seek targets. It uses individual beat timestamps for the moving counter.
+
+The bar detector can reset beat one after sustained evidence for a new alignment, even if the tempo stays constant. It estimates one meter for the recording. A tempo boundary does not necessarily indicate a new song, and a meter change can still require manual review.
+
+Run `uv run --frozen --extra dev pytest tests/test_tempo.py` from the backend directory to check a 600-beat acceleration from 92 to 134 BPM, two abrupt tempo sequences, a same-tempo edit after a short bar, and unstructured audio. The synthetic recordings supply bass, drums and chord times. Every beat and bar start in these controls matched its reference within 70 ms. This checks timing in controlled conditions. Agreement with automatically detected chord changes on an unlabeled medley cannot establish accuracy because those changes also guide the tracker.
+
+A repeating drum accent can fall between quarter notes. When the initial beat grid conflicts with the placement of chord changes, ChordMap looks for a repeating bar in the onset envelope. It compares divisions into three and four pulses using the percussion and available bass track, then checks whether chord changes cluster more clearly at the same position in each bar. An existing meter raises the threshold for changing the count. The candidate must also pass the bar accent check. Sparse changes, weak repetition and ambiguous subdivisions leave the initial grid in place.
+
+We checked two encoded instrumentals against the schedules in [the original renderer](../backend/studio/examples.py). Both the full mix and the separated tracks reproduced every beat and bar start within 70 ms. The table reports the mean absolute error of the beat timestamps. The displayed tempo comes from the tracker and can differ slightly from the tempo used to render the audio.
+
+| Recording | Reference BPM | Displayed BPM | Beats | Bar starts | Mix only | With stems |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cedar Trail | 88 | 89.1 | 48/48 | 12/12 | 33.9 ms | 33.9 ms |
+| Afterglow | 104 | 103.4 | 64/64 | 16/16 | 31.4 ms | 23.6 ms |
+
+Run `uv run --frozen --extra dev pytest tests/test_downbeat.py tests/test_pulse.py` from the backend directory. The tests check the encoded mixes, 21 syncopated arrangements with known counts and pickups, triple and common time, and cases with too little evidence to change the grid. The syncopation tests supply chord timings and isolated tracks. They measure the beat tracker under controlled conditions. The five development recordings retained their original beat and bar timestamps, but their chord sheets cannot establish beat accuracy.
+
+## Version 22 · Elevenths, inversions and missed changes
+
+Version 22 uses the same [ChordFormer checkpoints](DEVELOPMENT.md#optional-chordformer-setup) and the same [scoring rules](PAIRED_EVAL.md#reading-the-scores) as v21. Three changes affect the chart.
+
+- **Elevenths.** After decoding the base chord, check for a sustained upper fourth sounding alongside the third. Check the seventh to distinguish `add11`, `11`, `m11` and `maj11`. ChordFormer’s eleventh estimate can relax the sustain threshold. A passing fourth or a suspension that resolves to a third should leave the original quality intact. The trained classifier retains its original 18 classes per root.
+- **Bass.** Compare the isolated bass with the lowest strong notes in the mix and the model’s bass probabilities. Keep stable changes under a held chord and reject brief runs when the model holds the root. Gaps longer than half a second between accepted bass notes defer to the existing tracker. When the bass stem is nearly silent, the decoder checks the low notes of the mix for previously observed descending patterns.
+- **Missing chords.** Compare the fused sequence with a second decode that omits the ChordFormer vote. Reopen a held chord only with corroborating instrumental evidence. At a direct transition, check whether a short intermediate chord repeatedly occurs between the same roots elsewhere in the recording. Restoring it requires local pitch and bass evidence too.
+
+| Recording | Close v21 → v22 | Exact v21 → v22 | Root v21 → v22 | Missed | Extra | Substituted |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chaudhary | 61.25% → 63.64% | 48.12% → 50.30% | 69.74% → 72.37% | 19 → 17 | 20 → 23 | 23 → 20 |
+| Yesterday | 82.76% → 90.00% | 64.37% → 72.22% | 89.74% → 94.74% | 3 → 0 | 6 → 6 | 6 → 3 |
+| Rocket Man | 69.39% → 85.86% | 57.14% → 71.72% | 92.05% → 92.05% | 10 → 3 | 13 → 7 | 7 → 4 |
+| Slow Dancing in a Burning Room | 74.76% → 83.50% | 33.98% → 42.72% | 92.08% → 92.08% | 0 → 0 | 9 → 9 | 17 → 8 |
+| Sweet Child O’ Mine | 70.71% → 71.43% | 58.57% → 59.29% | 83.57% → 84.29% | 14 → 14 | 8 → 8 | 19 → 18 |
+| Mean scores and total counts | 71.77% → 78.88% | 52.44% → 59.25% | 85.44% → 87.10% | 46 → 34 | 56 → 53 | 72 → 53 |
+
+Each recording has equal weight in the score columns. The last three columns count edits in the close alignment. Mean close agreement increased by **7.11 percentage points**, with 140 edits across the five songs, down from 174. Looking at roots alone, missing changes fell from 42 to 38. The remaining gains include corrections to bass notes and chord qualities.
+
+- The charts contain 31 slash chords after consecutive identical symbols collapse. Matched slash chords rose from 14 to 29. Of the 44 predicted by v22, 15 had no close chart match. On Rocket Man, v22 recovered the F/A → F/C motion in three passages where v21 held F. On Yesterday, it recovered two F/E steps and an Em7.
+- All 12 reference elevenths occur in Slow Dancing in a Burning Room. Version 22 matched nine, including all five F♯m11 chords. Three B11 predictions differed from the chart’s Badd11. The extra A♭m11 in Chaudhary also counted as a mismatch.
+- Chaudhary had two fewer misses and three more extra changes. Sweet Child O’ Mine still has 14 missing symbols. These two recordings account for 31 of the remaining 34 misses.
+
+We rescored both engines against the same local recordings, charts, capo settings and repeats. The final comparison reused saved stems and recomputed chord estimates. All five songs informed development, including songs in the test directory. Treat these results as a regression check. Independent estimates need new songs and human-timed chord boundaries.
+
+The five charts measure chord order. In a separate timed control, both engines found all 11 Cedar Trail boundaries within 200 ms and reached 99.68% exact duration agreement. Both found all nine changes in the synthetic mix-only progression. See the [rerun commands](PAIRED_EVAL.md#compare-a-change).
+
+## Version 21 · Adding ChordFormer
+
+The [optional v21 engine](DEVELOPMENT.md#optional-chordformer-setup) averages five pretrained ChordFormer folds on the full mix. It uses overlapping 1,000-frame windows with 200 frames of crossfade and aligns the result to the original decoder's frame grid. Root, triad, bass, seventh, ninth and thirteenth predictions adjust the existing chord scores before sequence decoding. ChordMap retains its own silence detection, progression model, inversion checks and timing rules.
+
+The first blend made too many changes to Yesterday, dropping close agreement to 76.14%. We compared weighting rules on Yesterday and Chaudhary. The selected rule reduces ChordFormer's influence when the best triad has low probability or the local note template already fits well. The neural vote reaches full strength at a triad probability of 0.80 with a smoothed template fit of 0.88 or lower. It contributes nothing at a probability of 0.45 or lower or a fit of 0.98 or higher.
+
+| Recording | Close v20 → v21 | Exact v20 → v21 | Root v20 → v21 | Missed | Extra | Substituted |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chaudhary | 54.44% → 61.25% | 43.33% → 48.12% | 58.49% → 69.74% | 6 → 19 | 27 → 20 | 49 → 23 |
+| Yesterday | 82.76% → 82.76% | 60.92% → 64.37% | 88.46% → 89.74% | 3 → 3 | 6 → 6 | 6 → 6 |
+| Sweet Child O’ Mine | 74.29% → 70.71% | 62.14% → 58.57% | 85.00% → 83.57% | 12 → 14 | 7 → 8 | 17 → 19 |
+| Mean scores and total counts | 70.50% → 71.57% | 55.47% → 57.02% | 77.32% → 81.02% | 21 → 36 | 40 → 34 | 72 → 48 |
+
+The mean close score rose 1.08 percentage points using unrounded values. Missed changes increased by 15 in the [close alignment](PAIRED_EVAL.md#reading-the-scores), including 13 on Chaudhary. On Sweet Child O’ Mine, v21 selected E♭ major near 3:14 and 3:22 where v20 selected E♭ minor and E♭m7. The solo chart indicates minor. These are listening cues from the two predictions. The three charts have no independent timestamps.
+
+All six runs used fresh inference, CPU separation, large-v3 on CUDA and identical chart settings. Independent rescoring reproduced the results. Beat arrays and word outputs matched within every pair. Sweet Child O’ Mine was excluded from v21 tuning but informed earlier versions. With only three recordings, the result supports keeping both engines available for comparison.
+
+On the separate timed Cedar Trail exercise both versions matched 11 of 11 boundaries within 200 ms. Exact duration agreement was 99.64% for v20 and 99.68% for v21. Both recovered all nine changes of a synthetic mix-only progression, including two 375 ms chords. See the [rerun commands](PAIRED_EVAL.md#compare-a-change).
+
+## Version 20 · Phonetic lyrics
+
+The recognizer compares two plausible languages on up to two vocal excerpts when the initial language vote is uncertain. It splits long passages of separated vocals near quiet points, keeps absolute song times, and checks for repeated syllables with collapsed timing. If long runs of one token dominate an ambiguous result, it tries one alternate language. It accepts the retry only with fewer loops and sufficient word count, vocabulary and confidence. Selecting a language explicitly skips these comparisons.
+
+| Local recording | Earlier sheet | v20 check |
+| --- | --- | --- |
+| HumenTumsePyaar | A database lock interrupted transcription and left no words | Auto chose Hindi and produced 125 timed words. No reference transcript was available. |
+| Chaudhary | 0 exact word matches against a 406-word Roman-letter chart | The first automatic pass matched 4. The Hindi retry matched 36 and produced 287 timed words. |
+
+These development checks used the same saved vocal stems. The earlier sheets used small Whisper on CPU. The new checks used large-v3 on CUDA, so the comparison includes a model change. No recording name or reference text entered recognition. The paired scorer counted 372 word errors on Chaudhary, or 91.6%. Differences in spelling and word boundaries count as errors. The result still needs substantial correction. An increase in output length alone does not establish recognition accuracy.
+
+The two updated sheets had no zero-length words or non-Latin lyric letters. Neither recording has independent timing labels. Reading a saved sheet changes the displayed spelling without redoing recognition. Run `uv run --frozen --extra dev pytest tests/test_v20.py` in the backend to check spellings, live updates, language routing and timestamps with synthetic examples.
+
 ## Version 18 · Recovering changes across repeated choruses
 
 When a repeated progression approaches the tonic from the fourth degree, the decoder checks for a dominant chord hidden inside a long tonic or suspended chord. It looks for the same surrounding progression, independent examples of motion between the two major chords, sustained dominant bass and a local resolution in the bass or upper instruments. Rests and explicit pedal notes are protected. The decoder also treats an open fifth as one continuous chord when it lacks a clear third and the power chord fits at least as well.

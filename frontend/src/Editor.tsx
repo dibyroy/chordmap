@@ -4,6 +4,7 @@ import { Analysis, Chord, Word, Section, Row, parse } from "./score";
 import type guitar from "@tombatossals/chords-db/lib/guitar.json";
 import { nearestBeat } from "./practiceTools";
 import { midiNotes, playNotes } from "./ear";
+import { eleventhVoicings } from "./guitar";
 
 function Hear({ symbol }: { symbol: string }) {
   const [failed, problem] = useState(false);
@@ -90,10 +91,14 @@ export function Diagram({
     !p.quality && p.bass
       ? shapes.find((s) => s.suffix === "/" + p.bass)
       : undefined;
+  const positions = (exact || shapes.find((s) => s.suffix === suffix))
+    ?.positions;
   const opts =
       suffix === "5"
         ? powerVoicings(alias[p.root] || p.root)
-        : (exact || shapes.find((s) => s.suffix === suffix))?.positions,
+        : /^(add|maj|m)?11$/.test(suffix)
+          ? eleventhVoicings(p.root, suffix, positions ?? [])
+          : positions,
     f = opts?.[n];
   return (
     <aside className="panel diagram">

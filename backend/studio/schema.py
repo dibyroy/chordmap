@@ -55,6 +55,10 @@ class Score(BaseModel):
         return self
 
 
+class TempoChange(Point):
+    bpm: int = Field(gt=0)
+
+
 class Analysis(Score):
     duration: float
     config: str
@@ -62,6 +66,7 @@ class Analysis(Score):
     key: str | None
     keyEstimates: list[dict]
     tempo: float | None
+    tempoMap: list[TempoChange] = Field(default_factory=list)
     meter: str | None
     beats: list[float]
     downbeats: list[float]

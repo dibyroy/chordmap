@@ -1,6 +1,6 @@
 import { parse } from "./score";
 
-// Pitch intervals relative to the root, with ninths above the first octave.
+// Keep the ninth and eleventh in the upper octave of the preview.
 const tones = new Map<string, number[]>([
   ["", [0, 4, 7]],
   ["m", [0, 3, 7]],
@@ -20,6 +20,10 @@ const tones = new Map<string, number[]>([
   ["9", [0, 4, 7, 10, 14]],
   ["m9", [0, 3, 7, 10, 14]],
   ["maj9", [0, 4, 7, 11, 14]],
+  ["add11", [0, 4, 7, 17]],
+  ["11", [0, 4, 7, 10, 14, 17]],
+  ["m11", [0, 3, 7, 10, 14, 17]],
+  ["maj11", [0, 4, 7, 11, 14, 17]],
 ]);
 
 function pitch(note: string) {

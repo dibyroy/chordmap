@@ -95,6 +95,9 @@ def test_playable_draft_queue_and_keep_chords(library, monkeypatch):
         preview({**original, "words": [], "language": None})
         progress("Transcribing vocals", 8.5)
         row = client.get(route).json()
+        assert row["stage"] == "Transcribing vocals"
+        # Progress reads from the active job without writing the catalog.
+        assert api.get(key)["stage"] == "Queued"
         states.append((mode, row["draft"], row["through"], row["analysis"]["words"]))
         assert "analysis" not in client.get("/api/songs").json()[0]
         assert client.patch(route, json={"restore": True}).status_code == 409

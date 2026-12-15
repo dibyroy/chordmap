@@ -38,6 +38,7 @@ export interface Analysis extends Score {
   language: string | null;
   key: string | null;
   tempo: number | null;
+  tempoMap?: { start: number; bpm: number }[];
   duration: number;
   meter: string | null;
   beats: number[];
@@ -70,6 +71,7 @@ export type Song = {
   added: number;
   key?: string;
   tempo?: number;
+  tempoRange?: [number, number];
   status: string;
   stage: string;
   started?: number;
