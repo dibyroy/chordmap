@@ -6,7 +6,7 @@ The evaluator calls the production `studio.run.analyze` with the recording and t
 
 ## Try it
 
-From the repository root, use Python 3.11 or 3.12, uv, FFmpeg and ffprobe. The command uses the locked backend environment. First inference can download [model weights](../README.md#run). For PDFs install Poppler's `pdftotext` on PATH. On macOS use `brew install poppler`, on Debian or Ubuntu use `sudo apt install poppler-utils`. On Windows put the Poppler bin directory on PATH. A UTF-8 text chart works without Poppler.
+From the repository root, use Python 3.11 or 3.12, uv, FFmpeg and ffprobe. The command uses the locked backend environment. First inference can download [model weights](DEVELOPMENT.md#model-downloads-and-privacy). For PDFs install Poppler's `pdftotext` on PATH. On macOS use `brew install poppler`, on Debian or Ubuntu use `sudo apt install poppler-utils`. On Windows put the Poppler bin directory on PATH. A UTF-8 text chart works without Poppler.
 
 ```sh
 python evaluate.py demo --name cedar
@@ -92,7 +92,7 @@ python evaluate.py run --name mix --mix-only --compare baseline
 python evaluate.py view mix
 ```
 
-For your own model changes, run `python evaluate.py run --name candidate --compare baseline` after changing code, weights or [configuration](../README.md#configuration). Check per-song losses and gains alongside tag averages. Listen to missed changes, late attacks, bass mismatches and the most frequent quality substitutions. After selecting a configuration, use `python evaluate.py run --split test --name heldout`. Keep test songs out of tuning. If their errors guide further changes, reserve new songs for the next independent test.
+For your own model changes, run `python evaluate.py run --name candidate --compare baseline` after changing code, weights or [configuration](DEVELOPMENT.md#configuration). Check per-song losses and gains alongside tag averages. Listen to missed changes, late attacks, bass mismatches and the most frequent quality substitutions. After selecting a configuration, use `python evaluate.py run --split test --name heldout`. Keep test songs out of tuning. If their errors guide further changes, reserve new songs for the next independent test.
 
 - Run names are unique. Comparisons require the same split, recording hashes, parsed references, metadata and scoring code. After adding songs or correcting a chart, create a new baseline on the revised collection.
 - Predictions in `data/eval/cache` are keyed by the input SHA-256, studio source and bundled chord weights, backend lockfile, model identifier, device, separation and lyric mode. Re-scoring changed charts can reuse inference. Use `--fresh` if external model files, runtime libraries or hardware change under the same identifier. Cached durations are original processing times.
