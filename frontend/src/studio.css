@@ -1,0 +1,327 @@
+.lost {
+  text-align: center;
+  color: var(--danger);
+  padding: 10px;
+}
+.toast span {
+  overflow-wrap: anywhere;
+}
+.reviewTools select {
+  font-size: 12px;
+  background: var(--wash);
+  color: var(--ink);
+  border-radius: 5px;
+  padding: 6px;
+}
+.panel .hear {
+  margin-block: 2px 12px;
+  color: var(--accentText);
+}
+.gridSheet .row.instrumental {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 0;
+  gap: 0;
+  align-items: stretch;
+}
+.gridSheet .row.instrumental::after {
+  content: none;
+}
+.gridSheet .instrumental .anchorGroup {
+  min-width: 0;
+  border-left: 2px solid var(--line);
+  padding: 0.34em 0.15em;
+  row-gap: 0;
+}
+.gridSheet .anchorGroup .cell {
+  min-width: 0 !important;
+  border: none;
+  padding-inline: 0.32em;
+}
+.gridSheet .cell .chord {
+  margin: 0;
+  white-space: normal;
+}
+.gridSheet .playingBar {
+  background: var(--light);
+  border-color: var(--accentText);
+}
+@container (max-width: 620px) {
+  .gridSheet .row.instrumental {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media print {
+  .gridSheet .playingBar {
+    background: none;
+  }
+}
+.jobProgress,
+.draftBar,
+.draftActions,
+.capoHint,
+.reviewTools,
+.cues,
+.upcoming,
+.markers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.editor {
+  scroll-margin-top: 180px;
+}
+.panel .applyTools {
+  position: sticky;
+  bottom: -20px;
+  padding-block: 8px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.sustain:hover {
+  color: var(--accentText);
+  background: var(--light);
+}
+.jobProgress,
+.draftBar,
+.draftActions,
+.reviewTools,
+.panel .nudge {
+  flex-wrap: wrap;
+}
+.jobProgress {
+  justify-content: center;
+  font: 12px var(--mono);
+  color: var(--muted);
+  gap: 8px 16px;
+}
+.jobProgress progress {
+  width: 110px;
+  height: 5px;
+  accent-color: var(--accent);
+}
+.stage .jobProgress {
+  margin: 23px auto 0;
+}
+.stage .jobProgress progress {
+  flex-basis: 100%;
+  max-width: 330px;
+}
+.draftBar {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.draftBar strong,
+.capoHint button {
+  color: var(--accentText);
+}
+.draftActions {
+  margin-top: 22px;
+  justify-content: center;
+}
+.capoHint,
+.reviewTools,
+.warnings {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 12px;
+}
+.capoHint button,
+.reviewTools button,
+.panel .nudge button {
+  font-size: 12px;
+  height: 30px;
+  padding: 4px 7px;
+}
+.capoHint button {
+  background: var(--light);
+  flex-shrink: 0;
+  gap: 3px;
+}
+.capoHint svg,
+.reviewTools svg,
+.markers svg {
+  height: 15px;
+  width: 15px;
+}
+.reviewTools {
+  gap: 6px 10px;
+  padding: 8px 0;
+}
+.reviewTools button,
+.panel .nudge button,
+.markers button {
+  background: var(--wash);
+  color: var(--ink);
+}
+.reviewTools strong {
+  color: var(--accentText);
+  font-weight: 500;
+}
+.warnings summary {
+  cursor: pointer;
+}
+.warnings .notice {
+  display: flex;
+}
+.warnings svg {
+  flex-shrink: 0;
+}
+.workspace {
+  padding-bottom: 210px;
+}
+.panel {
+  max-height: calc(100dvh - 260px);
+}
+.cues {
+  font: 12px var(--mono);
+  height: 48px;
+  color: var(--muted);
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.upcoming {
+  min-width: 0;
+  gap: 6px;
+}
+.upcoming > span {
+  font:
+    12px "Geist Variable",
+    sans-serif;
+  margin-right: 5px;
+}
+.upcoming button,
+.markers button {
+  height: 32px;
+  gap: 6px;
+  padding: 4px 9px;
+  font: inherit;
+  white-space: nowrap;
+}
+.upcoming button b {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.upcoming button:first-of-type b {
+  color: var(--accentText);
+}
+.upcoming small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.markers {
+  flex-shrink: 0;
+  gap: 5px;
+}
+.markers button {
+  min-width: 32px;
+}
+.markers [aria-pressed="true"],
+.reviewTools button:hover,
+.upcoming button:hover,
+.nudge button:hover {
+  background: var(--light);
+  color: var(--accentText);
+}
+.loopWindow {
+  position: absolute;
+  top: 3%;
+  height: 94%;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-inline: 1px solid var(--accent);
+  pointer-events: none;
+}
+@media screen and (min-width: 761px) {
+  .reviewBlock:has(.reviewTools) {
+    position: sticky;
+    z-index: 3;
+    top: 58px;
+    background: var(--page);
+    padding: 3px 0 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .reviewBlock .reviewTools {
+    margin: 0;
+  }
+  .reviewBlock:has(.reviewTools) ~ .reading .panel {
+    top: 170px;
+    max-height: calc(100dvh - 330px);
+  }
+}
+@media screen and (max-width: 760px) {
+  .panel {
+    bottom: 136px;
+    max-height: min(55dvh, calc(100dvh - 154px));
+  }
+  .upcoming button:nth-of-type(n + 4) {
+    display: none;
+  }
+  .upcoming small {
+    display: none;
+  }
+  .reviewTools {
+    gap: 7px;
+  }
+  .draftBar {
+    gap: 8px;
+  }
+  .draftBar .jobProgress {
+    order: 2;
+    justify-content: flex-start;
+  }
+}
+@media screen and (max-width: 590px) {
+  .panel {
+    bottom: 148px;
+  }
+  .capoHint {
+    font-size: 12px;
+  }
+  .cues {
+    gap: 3px;
+    height: 43px;
+  }
+  .upcoming {
+    gap: 1px;
+  }
+  .upcoming button {
+    padding-inline: 5px;
+  }
+  .upcoming button b {
+    font-size: 13px;
+  }
+  .markers button {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .cues:has([aria-pressed="true"]) .upcoming button:nth-of-type(n + 3) {
+    display: none;
+  }
+  .draftActions {
+    gap: 8px;
+  }
+  .draftActions button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+}
+@media screen and (max-width: 380px) {
+  .cues:has([aria-pressed="true"]) .upcoming button:nth-of-type(n + 2) {
+    display: none;
+  }
+}
+@media print {
+  .reviewBlock,
+  .capoHint,
+  .draftBar,
+  .warnings {
+    display: none;
+  }
+  .workspace {
+    padding-bottom: 0;
+  }
+}

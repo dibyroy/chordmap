@@ -6,13 +6,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 NAMES = {
-    "anchor_exact": "Chord at word",
+    "close_sequence": "Chord order · close",
+    "symbol_sequence": "Chord order · exact",
+    "root_sequence": "Root order",
+    "anchor_close": "At word · close",
+    "anchor_exact": "At word · exact",
     "anchor_root": "Root at word",
     "anchor_coverage": "Anchor coverage",
     "wer": "Word error ↓",
-    "symbol_sequence": "Chord order",
-    "root_sequence": "Root order",
-    "timed_exact": "Timed chord",
+    "timed_close": "Timed · close",
+    "timed_exact": "Timed · exact",
     "timed_root": "Timed root",
     "boundary_f1": "Boundary F1",
 }
@@ -91,7 +94,7 @@ def song(t, index):
         content.append(
             f'<p class="score">Of {counts["anchors"]} printed changes over words, '
             f"{counts['matched']} words matched, {counts['near_root']} roots matched and "
-            f"{counts['near_exact']} chords matched.</p>"
+            f"{counts['near_close']} chords passed, including {counts['near_exact']} exact matches.</p>"
         )
     content += [f'<p class="warn">{cell(w)}</p>' for w in t["warnings"]]
     rows = [
@@ -122,7 +125,8 @@ def song(t, index):
         )
     )
     for title, errors in [
-        ("Chord order errors", t["symbols"]["errors"]),
+        ("Chord order errors · close", t["close"]["errors"]),
+        ("Chord order errors · exact", t["symbols"]["errors"]),
         ("Root order errors", t["roots"]["errors"]),
         ("Lyric errors", t.get("lyric_errors", [])),
     ]:
@@ -182,7 +186,9 @@ def report(folder, output):
         html.append(summary(output))
     if tracks:
         html.append(
-            "<p>Each song counts equally. Lower word error is better. A dash means no score.</p>"
+            "<p>Each song counts equally. Close includes exact matches and compatible "
+            "extensions such as A and A7 with the same root and bass. Missing and extra "
+            "changes still count. Lower word error is better. A dash means no score.</p>"
         )
         rows = []
         for i, t in enumerate(tracks):

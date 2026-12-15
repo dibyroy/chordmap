@@ -1,4 +1,5 @@
 import width from "string-width";
+import { beatAnchor, meterPlan, type Measure } from "./meter";
 
 export interface Word {
   letters?: { glyph: string; start: number; score: number }[];
@@ -18,6 +19,7 @@ export interface Chord {
   bass: string | null;
   fit: number | null;
   review: boolean;
+  reasons?: string[];
   alternatives?: string[];
 }
 export interface Section {
@@ -31,6 +33,8 @@ export interface Score {
   sections: Section[];
 }
 export interface Analysis extends Score {
+  tracks?: Tracks;
+  config?: string;
   language: string | null;
   key: string | null;
   tempo: number | null;
@@ -41,7 +45,21 @@ export interface Analysis extends Score {
   warnings: string[];
   waveform: number[];
 }
+export type Track = "mix" | "vocals" | "bass" | "drums" | "other";
+export type Source = Track | "instrumental";
+export type Tracks = Partial<Record<Track, number[]>>;
+export type Live = {
+  tracks?: Tracks;
+  duration?: number;
+  separated?: number;
+  mixOnly?: boolean;
+  lines?: { start: number; text: string }[];
+  wordCount?: number;
+};
 export type Song = {
+  stems?: boolean;
+  revision?: number;
+  live?: Live;
   id: string;
   title: string;
   artist: string | null;
@@ -54,6 +72,11 @@ export type Song = {
   tempo?: number;
   status: string;
   stage: string;
+  started?: number;
+  through?: number | null;
+  ahead?: number;
+  draft?: boolean;
+  previous?: boolean;
   edited: boolean;
   language?: string | null;
   lyric_mode?: string;
@@ -108,12 +131,20 @@ export interface Cell {
   forced?: boolean;
   leadMs?: number;
   bar?: boolean;
+  barStart?: number;
+  measure?: Measure;
+  vocals?: Cell[][];
+  held?: Chord;
+  from?: number;
+  until?: number;
+  points?: [number, number][];
   span?: number;
 }
 export interface Row {
   cells: Cell[];
   words: Word[];
   instrumental: boolean;
+  dense?: boolean;
 }
 export type Sheet = { section: Section; rows: Row[] }[];
 
@@ -161,15 +192,29 @@ function lyricRow(words: Word[], changes: Chord[]): Row {
     let from = 0,
       anchor: Chord | undefined,
       forced = false;
-    const flush = (to: number) => {
-      if (to > from || anchor)
+    const flush = (to: number, until = w.end) => {
+      if (to > from || anchor) {
+        const start = from && anchor ? anchor.start : w.start;
+        const points: [number, number][] = [];
+        // Interpolate between reliable letter times within this fragment.
+        // Weak or missing alignments still have the word and chord bounds.
+        for (const p of w.letters ?? []) {
+          if (p.start <= start || p.start >= until) continue;
+          const glyph = letterAnchor(w, letters, p.start);
+          if (glyph !== undefined && glyph > from && glyph < to)
+            points.push([p.start, (glyph - from) / (to - from)]);
+        }
         cells.push({
           word: w,
+          from: start,
+          points,
+          until,
           text: letters.slice(from, to).join(""),
           chord: anchor,
           estimated: !!anchor && anchor.start > w.start && !forced,
           forced,
         });
+      }
       from = to;
     };
     while (
@@ -190,7 +235,7 @@ function lyricRow(words: Word[], changes: Chord[]): Row {
             );
       const point = letterAnchor(w, letters, chord.start);
       const target = Math.max(from, point ?? pos);
-      flush(target);
+      flush(target, chord.start);
       anchor = chord;
       forced = point === target;
     }
@@ -200,48 +245,116 @@ function lyricRow(words: Word[], changes: Chord[]): Row {
   while (i < changes.length) cells.push({ text: "", chord: changes[i++] });
   return { cells, words, instrumental: false };
 }
-function bars(chords: Chord[], a: Analysis, start: number, end: number): Row[] {
-  const beat = 60 / (a.tempo || 100);
-  const bars = a.downbeats.length
-    ? a.downbeats
-    : a.beats.filter((_, i) => i % 4 === 0);
-  const boundaries = [
-    start,
-    ...bars.filter((t) => t > start + 0.45 * beat && t < end - 0.45 * beat),
-    end,
-  ];
+function bars(chords: Chord[], measures: Measure[]): Row[] {
   const rows: Row[] = [];
   let cells: Cell[] = [];
-  for (let i = 0; i < boundaries.length - 1; i++) {
-    const from = boundaries[i],
-      to = boundaries[i + 1];
+  for (const [i, measure] of measures.entries()) {
+    const { start: from, end: to } = measure;
+    const beat = (to - from) / measure.beats.length;
     const changes = chords.filter((c) => c.start >= from && c.start < to);
-    const times = changes.map((c) => c.start);
-    if (!times.length || times[0] - from > 0.4 * beat) times.unshift(from);
-    for (const [n, t] of times.entries()) {
-      const chord = changes.find((c) => c.start === t);
+    const events: (Chord | undefined)[] = [...changes];
+    if (!changes.length || changes[0].start - from > 0.4 * beat)
+      events.unshift(undefined);
+    for (const [n, chord] of events.entries()) {
+      const t = chord?.start ?? from;
       cells.push({
         chord,
         text: chord ? "" : "—",
+        held:
+          !chord && !changes.length
+            ? chords.find((c) => c.start < from && c.end > from && c.root)
+            : undefined,
         bar: n === 0,
-        span: Math.min(4, Math.max(1, ((times[n + 1] ?? to) - t) / beat)),
+        barStart: n === 0 ? from : undefined,
+        measure: n === 0 ? measure : undefined,
+        span: Math.max(1, ((events[n + 1]?.start ?? to) - t) / beat),
       });
     }
-    if ((i + 1) % 4 === 0 || to === end) {
+    if ((i + 1) % 4 === 0 || i === measures.length - 1) {
       rows.push({ cells, words: [], instrumental: true });
       cells = [];
     }
   }
   return rows;
 }
-export function layout(a: Analysis): Sheet {
+
+// Practice uses one continuous sequence of measures. A section label can
+// fall between beats. Keep the whole bar with its first sung word, so a
+// pickup into a verse is visible alongside the rest of that verse.
+export function practiceSheet(
+  a: Analysis,
+  measures: Measure[],
+  ticks: number[],
+): Sheet {
+  if (!a.words.length) return layout(a, measures);
+  const sung = new Map<number, Cell[]>();
+  let beat = 0;
+  for (const cell of lyricRow(a.words, a.chords).cells) {
+    if (!cell.word || !cell.text) continue;
+    const time = beatAnchor(ticks, cell.word.start);
+    while (beat + 1 < ticks.length && ticks[beat + 1] <= time) beat++;
+    const at = ticks[beat];
+    if (!sung.has(at)) sung.set(at, []);
+    sung.get(at)!.push(cell);
+  }
+  const grouped = a.sections.map(() => [] as Measure[]);
+  let section = 0;
+  for (const m of measures) {
+    const first = m.beats.find((t) => sung.has(t));
+    const time = first == null ? m.start : sung.get(first)![0].word!.start;
+    while (
+      section + 1 < a.sections.length &&
+      a.sections[section + 1].start <= time
+    )
+      section++;
+    grouped[section].push(m);
+  }
+  return a.sections.map((section, i) => {
+    const rows = bars(a.chords, grouped[i]);
+    const hasLyrics = grouped[i].some((m) => m.beats.some((t) => sung.has(t)));
+    if (hasLyrics) {
+      for (const row of rows) {
+        for (const c of row.cells) {
+          if (c.measure) {
+            c.vocals = c.measure.beats.map((t) => sung.get(t) ?? []);
+            if (c.vocals.flat().reduce((n, p) => n + width(p.text), 0) > 29)
+              row.dense = true;
+          }
+        }
+      }
+    }
+    return { section, rows };
+  });
+}
+export function layout(a: Analysis, measures = meterPlan(a).measures): Sheet {
   return a.sections.map((section, i) => {
     const start = section.start,
       end = a.sections[i + 1]?.start ?? a.duration;
     const within = ({ start: t }: { start: number }) => t >= start && t < end;
     const words = a.words.filter(within),
       changes = a.chords.filter(within);
-    if (!words.length) return { section, rows: bars(changes, a, start, end) };
+    if (!words.length) {
+      // Section boundaries often come from lyric pauses halfway through
+      // a bar. Keep the beat clock continuous in the full-song grid.
+      if (!a.words.length)
+        return { section, rows: bars(a.chords, measures.filter(within)) };
+      const fragments = measures
+        .filter((m) => m.end > start && m.start < end)
+        .map((m) => {
+          if (m.start >= start && m.end <= end) return m;
+          const from = Math.max(m.start, start),
+            to = Math.min(m.end, end);
+          const beats = m.beats.filter((t) => t >= from && t < to);
+          return {
+            ...m,
+            start: from,
+            end: to,
+            beats: beats.length ? beats : [from],
+            partial: true,
+          };
+        });
+      return { section, rows: bars(changes, fragments) };
+    }
     const lines: Word[][] = [];
     for (const w of words) {
       if (w.line || !lines.length) lines.push([]);

@@ -2,11 +2,37 @@
 
 import itertools
 from collections import Counter
+from functools import lru_cache
 from math import isfinite
+from operator import eq
 
-from .sheet import REST, canonical, root, tokens
+from .sheet import REST, SYMBOL, canonical, root, tokens
 
 TOLERANCE = 0.2
+# These pairs are symmetric but intentionally not transitive. A plain
+# triad leaves the seventh unspecified. A7 and Amaj7 disagree on it.
+EXTENSIONS = {
+    "": {"6", "7", "maj7", "add9", "9", "maj9"},
+    "m": {"m6", "m7", "m9"},
+    "7": {"9"},
+    "maj7": {"maj9"},
+    "m7": {"m9"},
+}
+
+
+@lru_cache(maxsize=4096)
+def close_enough(left, right):
+    """Allow compatible extensions only over the same root and bass."""
+    a, b = canonical(left), canonical(right)
+    if a == b:
+        return True
+    if REST in (a, b):
+        return False
+    r, q, bass = SYMBOL.fullmatch(a).groups()
+    s, k, bottom = SYMBOL.fullmatch(b).groups()
+    if r != s or (bass or r) != (bottom or s):
+        return False
+    return q == k or k in EXTENSIONS.get(q, ()) or q in EXTENSIONS.get(k, ())
 
 
 def alignment(left, right, reward):
@@ -36,11 +62,10 @@ def alignment(left, right, reward):
     return pairs[::-1]
 
 
-def edits(ref, pred):
-    # Pairing unequal symbols saves one edit vs two gaps. An exact match
-    # saves two. A smaller tie bonus favors paths with more equal words.
+def edits(ref, pred, matches=eq):
+    # Minimize edits first, then prefer exact matches among tied paths.
     k = 1 + min(len(ref), len(pred))
-    pairs = alignment(ref, pred, lambda a, b: 2 * k + 1 if a == b else k)
+    pairs = alignment(ref, pred, lambda a, b: k * (1 + matches(a, b)) + (a == b))
     return [
         (
             i,
@@ -51,6 +76,8 @@ def edits(ref, pred):
             if j is None
             else "same"
             if ref[i] == pred[j]
+            else "close"
+            if matches(ref[i], pred[j])
             else "different",
         )
         for i, j in pairs
@@ -66,15 +93,15 @@ def groups(seq, roots=False):
         last = symbol
 
 
-def sequence(positions, events, roots=False):
+def sequence(positions, events, roots=False, *, matches=eq):
     ref = list(groups([p.symbol for p in positions], roots))
     pred = list(groups([e["symbol"] for e in events], roots))
-    pairs = edits([x[1] for x in ref], [x[1] for x in pred])
+    pairs = edits([x[1] for x in ref], [x[1] for x in pred], matches)
     counts = Counter(op for _, _, op in pairs)
     diff = sum(counts[k] for k in ("missing", "extra", "different"))
     details = []
     for i, j, op in pairs:
-        if op == "same":
+        if op in ("same", "close"):
             continue
         p = positions[ref[i][0]] if i is not None else None
         details.append(
@@ -133,9 +160,12 @@ def placements(sheet, matched, events):
         distance = max(0, word["start"] - event["start"], event["start"] - word["end"])
         if distance > TOLERANCE + 1e-9:
             return -1
-        # Maximize same-root pair count, then exact symbols, then proximity.
+        # Maximize roots, then exact symbols, acceptable extensions and proximity.
         return (
-            unit * size + unit * (p.symbol == event["symbol"]) - round(distance * 1e6)
+            unit * size**2
+            + unit * size * (p.symbol == event["symbol"])
+            + unit * close_enough(p.symbol, event["symbol"])
+            - round(distance * 1e6)
         )
 
     rows = []
@@ -152,6 +182,8 @@ def placements(sheet, matched, events):
             if not e
             else "exact"
             if e["symbol"] == p.symbol
+            else "close enough"
+            if close_enough(p.symbol, e["symbol"])
             else "bass mismatch"
             if e["symbol"].split("/")[0] == p.symbol.split("/")[0]
             else "quality mismatch"
@@ -214,10 +246,13 @@ def timed(labels, events, duration):
     if end > duration + 0.05 or labels[-1][0] >= duration:
         raise ValueError(".lab timestamps exceed the decoded recording")
     end = min(end, duration)
-    exact = roots = 0.0
+    exact = close = roots = 0.0
     for a, b, s in labels:
         for e in events:
             length = max(0, min(end, b, e["end"]) - max(a, e["start"]))
+            if not length:
+                continue
+            close += length * close_enough(s, e["symbol"])
             exact += length * (s == e["symbol"])
             roots += length * (root(s) == root(e["symbol"]))
     expected = [a for a, _, _ in labels[1:]]
@@ -227,6 +262,7 @@ def timed(labels, events, duration):
         if start < e["start"] < end and e["symbol"] != prev["symbol"]
     ]
     return {
+        "timed_close": close / (end - start),
         "timed_exact": exact / (end - start),
         "timed_root": roots / (end - start),
         "boundary_f1": boundary_f1(predicted, expected, TOLERANCE)
@@ -237,9 +273,11 @@ def timed(labels, events, duration):
 
 def score(sheet, analysis, labels=None, score_lyrics=True):
     events = [dict(e, symbol=canonical(e["symbol"])) for e in analysis["chords"]]
+    close = sequence(sheet.positions, events, matches=close_enough)
     full = sequence(sheet.positions, events)
     roots = sequence(sheet.positions, events, True)
     metrics = {
+        "close_sequence": close["similarity"],
         "symbol_sequence": full["similarity"],
         "root_sequence": roots["similarity"],
     }
@@ -248,7 +286,13 @@ def score(sheet, analysis, labels=None, score_lyrics=True):
         "words": len(sheet.words),
         "detected": len(events),
     }
-    result = {"metrics": metrics, "counts": counts, "symbols": full, "roots": roots}
+    result = {
+        "metrics": metrics,
+        "counts": counts,
+        "close": close,
+        "symbols": full,
+        "roots": roots,
+    }
     if sheet.words and score_lyrics:
         matched, errors = lyrics(sheet.words, analysis["words"])
         metrics["wer"] = len(errors) / len(sheet.words)
@@ -259,12 +303,14 @@ def score(sheet, analysis, labels=None, score_lyrics=True):
             anchors=len(rows),
             matched=sum(row["time"] is not None for row in rows),
             near_root=sum(row["heard"] is not None for row in rows),
+            near_close=sum(row["status"] in ("exact", "close enough") for row in rows),
             near_exact=sum(row["status"] == "exact" for row in rows),
         )
         if rows:
             metrics.update(
                 anchor_coverage=counts["matched"] / len(rows),
                 anchor_root=counts["near_root"] / len(rows),
+                anchor_close=counts["near_close"] / len(rows),
                 anchor_exact=counts["near_exact"] / len(rows),
             )
     if labels:

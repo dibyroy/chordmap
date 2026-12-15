@@ -25,7 +25,7 @@ SEPARATE = os.getenv("CHORDMAP_STEMS", "1") == "1"
 
 def config(mode="auto"):
     extra = f":hi-{HINDI_REVISION[:8]}" if USE_HINDI and mode in ("auto", "hi") else ""
-    return f"v11:{Path(MODEL).name}:{DEVICE}:{SEPARATE}:{mode}{extra}"
+    return f"v19:{Path(MODEL).name}:{DEVICE}:{SEPARATE}:{mode}{extra}"
 
 
 def ffmpeg(file, *args):
@@ -109,13 +109,16 @@ def demucs():
     return ta.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.get_model().to(DEVICE).eval()
 
 
-def separate(x, folder, stage):
+def separate(x, folder, stage, *, on_chunk=None):
     """Overlap and crossfade chunks on the input sample grid, retain four mono stems."""
     import torch
 
     cached = folder / "stems.wav"
-    if cached.exists() and sf.info(cached).frames == len(x):
-        return sf.read(cached, dtype="float32")[0].T
+    if cached.exists():
+        info = sf.info(cached)
+        if (info.frames, info.channels, info.samplerate) == (len(x), 4, SR):
+            stage("Reading saved stems")
+            return sf.read(cached, dtype="float32")[0].T
     net = demucs()
     step, overlap = SR * 9, SR
     out = np.zeros((4, len(x)), np.float32)
@@ -140,6 +143,8 @@ def separate(x, folder, stage):
                 pred[:, :n] *= fade
                 out[:, i : i + n] *= 1 - fade
             out[:, i : i + pred.shape[1]] += pred
+            if on_chunk:
+                on_chunk(out, min(i + step, len(x)))
     sf.write(folder / "partial.wav", out.T, SR, subtype="FLOAT")
     (folder / "partial.wav").replace(cached)
     return out
@@ -160,7 +165,7 @@ def whisper(name=MODEL):
     )
 
 
-def transcribe(vocals, mix, warnings, mode="auto"):
+def transcribe(vocals, mix, warnings, mode="auto", *, progress=None, on_words=None):
     def rms(y):
         return np.sqrt(np.mean(y * y) + 1.0e-12)
 
@@ -215,7 +220,12 @@ def transcribe(vocals, mix, warnings, mode="auto"):
     if mode == "auto" and language is None and info.language_probability < 0.55:
         warnings.append("Language is uncertain. Reanalyze with a lyric language.")
     words = []
+    reported = 0
     for s in segments:
+        previous = len(words)
+        if progress and s.end >= reported + 2:
+            reported = min(s.end, len(mix) / SR)
+            progress("Transcribing vocals", reported)
         a, b = int(s.start * SR), int(s.end * SR)
         if (
             b <= a
@@ -244,6 +254,8 @@ def transcribe(vocals, mix, warnings, mode="auto"):
                 )
                 for i, t in enumerate(pieces)
             )
+            if on_words and len(words) > previous:
+                on_words(words, previous)
             continue
         if (
             len(tokens) > 12
@@ -271,11 +283,15 @@ def transcribe(vocals, mix, warnings, mode="auto"):
                     alignment="whisper" if w.end > w.start else "estimated",
                 )
             )
+        if on_words and len(words) > previous:
+            on_words(words, previous)
     if mixed:
         # The first detected language cannot describe the whole track. Do
         # not apply a single-language aligner or prompt to later sections.
         return words, "mul"
     try:
+        if progress:
+            progress("Checking vocal gaps", None)
         words = recover_repeats(words, signal, vocals, mix, info.language, model=model)
     except (RuntimeError, ValueError):
         warnings.append(

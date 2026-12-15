@@ -2,6 +2,8 @@ import { particleInk } from "./particleInk";
 import { useLayoutEffect, useRef } from "react";
 
 import { formSheet, Point } from "./formSheet";
+import type { Track, Tracks } from "./score";
+import { bands, ribbon } from "./waveField";
 export function Registration() {
   return (
     <div className="register" aria-hidden="true">
@@ -13,7 +15,6 @@ export function Registration() {
   );
 }
 const tau = Math.PI * 2;
-const phaseOffset = (phase: number, x: number) => x * (28 + phase * 25);
 // A sampled, folded surface. The same point indices persist between frames.
 function surface(
   width: number,
@@ -68,45 +69,42 @@ type Props = {
   running?: boolean;
   reveal?: boolean;
   onComplete?: () => void;
-  phase?: number;
+  tracks?: Tracks;
+  focus?: Track;
 };
 export function Signal({
   running = false,
   reveal,
   onComplete,
-  phase = 0,
+  tracks,
+  focus,
 }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const lastPoints = useRef<Point[]>([]);
-  const stage = useRef(phase);
-  useLayoutEffect(() => {
-    stage.current = phase;
-  }, [phase]);
   useLayoutEffect(() => {
     const canvas = ref.current!;
     if (reveal && onComplete)
-      return formSheet(canvas, lastPoints.current, onComplete);
+      return formSheet(canvas, lastPoints.current, onComplete, tracks?.mix);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let raf = 0,
       last = -100;
     let field: ReturnType<typeof particleInk>;
+    let layers: ReturnType<typeof bands>;
     const draw = (t: number) => {
       const { width: w, height: h } = field;
-      const dots = surface(w, h, t / 1000, running);
+      const dots = layers.length
+        ? ribbon(layers, w, h, t / 1000, focus)
+        : surface(w, h, t / 1000, running);
       lastPoints.current = dots;
       const beam = 0.5 + 0.42 * Math.sin(t * 0.0012);
-      if (running) {
+      if (running && !layers.length) {
         for (const p of dots) {
           const distance = Math.abs(beam - p.x / w);
           const pulse = Math.exp(-distance * 24);
           p.alpha *= 0.66 + 1.8 * pulse;
-          p.y +=
-            h *
-            0.036 *
-            Math.sin(phaseOffset(stage.current, p.x / w) + t * 0.003) *
-            pulse;
+          p.y += h * 0.036 * Math.sin((28 * p.x) / w + t * 0.003) * pulse;
           p.size += 0.55 * pulse;
         }
       }
@@ -124,6 +122,11 @@ export function Signal({
       cancelAnimationFrame(raf);
       if (!inView || !canvas.clientWidth || !canvas.clientHeight) return;
       field = particleInk(canvas, ctx);
+      layers = bands(
+        tracks ?? {},
+        field.width,
+        document.documentElement.dataset.theme === "light",
+      );
       draw(reduced.matches ? 0 : performance.now());
       if (!reduced.matches && !document.hidden)
         raf = requestAnimationFrame(frame);
@@ -152,6 +155,14 @@ export function Signal({
       reduced.removeEventListener("change", start);
       document.removeEventListener("visibilitychange", start);
     };
-  }, [running, reveal, onComplete]);
-  return <canvas ref={ref} aria-hidden="true" className="signal" />;
+  }, [running, reveal, onComplete, tracks, focus]);
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden="true"
+      className="signal"
+      data-bins={(tracks?.mix?.length ?? 0) / 2}
+      data-stem-bins={(tracks?.bass?.length ?? 0) / 2}
+    />
+  );
 }

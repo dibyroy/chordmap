@@ -30,6 +30,7 @@ class Chord(Point):
     fit: float | None = None
     review: bool
     alternatives: list[str] = Field(default_factory=list, max_length=2)
+    reasons: list[str] = Field(default_factory=list, max_length=8)
 
 
 class Section(Point):
@@ -66,6 +67,7 @@ class Analysis(Score):
     downbeats: list[float]
     warnings: list[str]
     waveform: list[float]
+    tracks: dict[str, list[int]] = Field(default_factory=dict)
     seconds: float
 
 

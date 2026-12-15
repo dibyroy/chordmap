@@ -1,0 +1,343 @@
+.trackDesk {
+  --gutter: 122px;
+  --mix: var(--accentText);
+  --vocals: #f1adcb;
+  --bass: #bba8ff;
+  --drums: #f4bd74;
+  --other: #89c2fc;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+  margin-top: 21px;
+  padding: 0 19px;
+  overflow: visible;
+}
+[data-theme="light"] .trackDesk {
+  --vocals: #9d3765;
+  --bass: #6b46ac;
+  --drums: #9b5904;
+  --other: #256b9c;
+}
+.deskTitle,
+.deskFoot,
+.liveHeading,
+.liveLine,
+.deskRow > span,
+.deskRow > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.deskTitle {
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  padding: 7px 0;
+  font-size: 13px;
+}
+.deskTitle svg,
+.liveHeading svg,
+.laneName svg,
+.mapRow span svg {
+  width: 16px;
+  height: 16px;
+}
+.deskTitle > svg,
+.liveHeading svg {
+  color: var(--accentText);
+}
+.deskTitle strong,
+.liveHeading {
+  font-weight: 520;
+}
+.deskTitle small,
+.deskFoot small,
+.liveHeading span,
+.pendingTrace,
+.ruler time,
+.liveLine time {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.deskTitle button,
+.cueSource {
+  font-size: 12px;
+  background: var(--wash);
+  padding: 6px 10px;
+  min-height: 30px;
+  gap: 6px;
+}
+.deskTitle .expandTracks[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.deskTitle .resetMix,
+.cueSource {
+  background: var(--light);
+  color: var(--accentText);
+}
+.cueSource {
+  flex-shrink: 0;
+}
+.cueSource svg {
+  width: 13px;
+  height: 13px;
+}
+.deskRow {
+  display: grid;
+  grid-template-columns: var(--gutter) minmax(0, 1fr);
+  align-items: center;
+}
+.ruler > div,
+.deskFoot {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 0 7px;
+}
+.deskFoot {
+  padding: 10px 0 13px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.lane {
+  --tone: var(--mix);
+  border-bottom: 1px solid var(--line);
+}
+.lane:last-child {
+  border: 0;
+}
+.lane-vocals {
+  --tone: var(--vocals);
+}
+.lane-bass {
+  --tone: var(--bass);
+}
+.lane-drums {
+  --tone: var(--drums);
+}
+.lane-other {
+  --tone: var(--other);
+}
+.laneName,
+.mapRow > span {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 480;
+  justify-content: flex-start;
+  padding: 7px 8px;
+  margin-left: -8px;
+  justify-self: start;
+}
+.laneName svg {
+  color: var(--tone);
+}
+button.laneName[aria-pressed="true"],
+button.laneName:hover {
+  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  color: var(--tone);
+}
+.audioTrace,
+.mapTicks {
+  position: relative;
+  height: 49px;
+  display: flex;
+  align-items: center;
+  color: var(--tone);
+  background: linear-gradient(to right, var(--line) 1px, transparent 1px) 0
+    0/12.5% 100%;
+}
+.lane-mix .audioTrace {
+  height: 64px;
+}
+.compact .audioTrace {
+  height: 46px;
+}
+.audioTrace:before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 1px solid var(--line);
+}
+.audioTrace svg {
+  width: 100%;
+  height: 87%;
+  opacity: 0.9;
+  z-index: 1;
+  pointer-events: none;
+}
+.audioTrace input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: crosshair;
+  margin: 0;
+  z-index: 3;
+}
+.audioTrace:has(input:focus-visible) {
+  outline: 1px solid var(--accentText);
+}
+.pendingTrace {
+  background: var(--paper);
+  padding: 0 8px;
+  position: relative;
+  z-index: 1;
+}
+.deskCursor,
+.crosshair {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-left: 1px solid var(--ink);
+  pointer-events: none;
+  z-index: 2;
+}
+.crosshair {
+  border-color: var(--muted);
+}
+.crosshair time {
+  position: absolute;
+  top: -12px;
+  transform: translateX(-50%);
+  font: 11px var(--mono);
+  background: var(--ink);
+  color: var(--page);
+  padding: 3px 5px;
+  border-radius: 4px;
+}
+.mapTicks {
+  height: 38px;
+}
+.mapTicks i {
+  position: absolute;
+  border-left: 1px solid var(--hair);
+  height: 7px;
+  bottom: 4px;
+}
+.mapTicks b,
+.mapTicks button {
+  padding: 0;
+  position: absolute;
+  left: 0;
+  bottom: 9px;
+  font: 500 12px var(--mono);
+  color: var(--accentText);
+  white-space: nowrap;
+}
+.liveWords {
+  width: 100%;
+  text-align: left;
+  padding: 13px 0 5px;
+}
+.liveHeading {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.liveHeading span {
+  margin-left: auto;
+}
+.liveLine {
+  font-size: 15px;
+  color: var(--muted);
+  gap: 18px;
+  line-height: 1.6;
+  min-width: 0;
+}
+.liveLine span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.liveLine:last-child,
+.liveLine:last-child time {
+  color: var(--ink);
+}
+.liveLine:last-child time {
+  color: var(--accentText);
+}
+.draftBar .liveWords {
+  padding: 0;
+}
+.draftBar .liveLine:not(:last-child) {
+  display: none;
+}
+@media (max-width: 760px) {
+  .trackDesk {
+    --gutter: 90px;
+    padding: 0 13px;
+  }
+  .laneName,
+  .mapRow > span {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .deskTitle small {
+    display: none;
+  }
+  .deskTitle {
+    gap: 5px;
+  }
+  .deskTitle button {
+    padding-inline: 7px;
+  }
+  .audioTrace {
+    height: 42px;
+  }
+  .lane-mix .audioTrace {
+    height: 52px;
+  }
+}
+@media (max-width: 590px) {
+  .trackDesk {
+    --gutter: 66px;
+    padding: 0 10px;
+    margin-top: 15px;
+  }
+  .laneName svg,
+  .mapRow span svg,
+  .deskTitle .resetMix svg {
+    display: none;
+  }
+  .laneName,
+  .mapRow > span {
+    font-size: 11px;
+  }
+  .ruler time,
+  .deskFoot small,
+  .pendingTrace {
+    font-size: 10px;
+  }
+  .ruler time:nth-child(2n) {
+    visibility: hidden;
+  }
+  .mapTicks b,
+  .mapTicks button {
+    font-size: 10px;
+  }
+  .deskFoot {
+    gap: 5px;
+  }
+  .deskTitle {
+    min-height: 40px;
+  }
+  .deskTitle button,
+  .cueSource {
+    font-size: 11px;
+    padding-inline: 6px;
+  }
+  .cues:has(.cueSource) .upcoming button:nth-of-type(n + 2),
+  .cues:has(.cueSource) .upcoming > span {
+    display: none;
+  }
+  .liveLine {
+    font-size: 14px;
+  }
+}
+@media print {
+  .trackDesk,
+  .liveWords {
+    display: none;
+  }
+}

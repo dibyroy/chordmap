@@ -23,6 +23,7 @@ import {
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
+import "./studio.css";
 import { Song, clock } from "./score";
 import { Album, Trace } from "./Art";
 import { Signal, Registration } from "./Signal";
@@ -33,12 +34,13 @@ import { api, RequestError, requestJson } from "./api";
 
 type Notice = {
   message: string;
-  upload?: { file: File; mode: string };
+  upload?: { files: File[]; mode: string };
 };
 
 function App() {
   const [songs, list] = useState<Song[]>([]),
     [active, open] = useState<Song>(),
+    [revision, revise] = useState(0),
     [search, query] = useState(""),
     [sort, order] = useState("Recently added"),
     [menu, show] = useState(""),
@@ -47,12 +49,15 @@ function App() {
     ),
     [error, setError] = useState<Notice>(),
     [drag, drop] = useState(false),
-    [busy, work] = useState(false),
+    [uploading, work] = useState(""),
+    [offline, connectionLost] = useState(false),
     [languages, setLanguages] = useState<string[]>([]),
     [mode, chooseMode] = useState("auto"),
     [retry, setRetry] = useState<Song>(),
     [help, info] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const busy = !!uploading;
+  const route = useRef(0);
   function report(message: string) {
     setError(message ? { message } : undefined);
   }
@@ -63,11 +68,15 @@ function App() {
   }
   async function navigate() {
     const id = location.hash.slice(1);
+    const ticket = ++route.current;
     try {
-      open(id ? await api("/" + id) : undefined);
+      const song = id ? await api("/" + id) : undefined;
+      if (ticket !== route.current || location.hash.slice(1) !== id) return;
+      open(song);
       refresh();
       window.scrollTo(0, 0);
     } catch (e) {
+      if (ticket !== route.current) return;
       location.hash = "";
       report(e instanceof RequestError ? e.message : "Song unavailable.");
     }
@@ -109,57 +118,149 @@ function App() {
   useEffect(() => {
     document.title = (active?.title || "Song library") + " · ChordMap";
   }, [active?.title]);
-  const running = songs
-    .filter((s) => s.status === "running")
-    .map((s) => s.id)
-    .join(",");
+  const running = songs.some((s) => s.status === "running");
+  const tracking = active?.status === "running" ? active.id : "";
+  // Keep the detail request alive when the last queue item changes to
+  // Ready. The list can finish updating before the full sheet arrives.
+  const monitor = running || !!tracking;
+  const playable = !!active?.analysis;
+  const seen = useRef(-1);
   useEffect(() => {
-    if (!running) return;
-    const feeds = running.split(",").map((id) => {
-      const feed = new EventSource("/api/songs/" + id + "/events");
-      feed.onmessage = (e) => {
-        const next: Song = JSON.parse(e.data);
-        list((old) => old.map((s) => (s.id === id ? next : s)));
-        if (location.hash === "#" + id) {
-          if (next.status === "running") open(next);
-          else navigate();
-        }
-        if (next.status !== "running") feed.close();
-      };
-      feed.onerror = () => {
-        feed.close();
-        setTimeout(navigate, 1500);
-      };
-      return feed;
-    });
-    return () => feeds.forEach((f) => f.close());
-  }, [running]);
-  async function upload(file?: File, language = mode) {
-    if (!file || busy) return;
-    if (file.size > 300 * 1024 ** 2) {
-      report("File exceeds 300 MB. Choose a smaller recording.");
+    if (!monitor) {
+      connectionLost(false);
       return;
     }
+    let disposed = false,
+      loading = false,
+      polling = false;
+    const current = () => !disposed && location.hash === "#" + tracking;
+    async function receive(next: Song) {
+      if (!current()) return;
+      if (next.live) seen.current = next.revision ?? -1;
+      const missingFrame =
+        !next.live &&
+        next.revision !== undefined &&
+        next.revision > seen.current;
+      if (
+        next.status === "running" &&
+        (!next.draft || playable) &&
+        !missingFrame
+      ) {
+        open((old) =>
+          old?.id === tracking && old.status === "running"
+            ? {
+                ...old,
+                ...next,
+                analysis: next.draft ? old.analysis : undefined,
+              }
+            : old,
+        );
+      } else if (!loading) {
+        loading = true;
+        try {
+          const detail = await api("/" + tracking);
+          if (current()) {
+            seen.current = detail.revision ?? -1;
+            open((old) =>
+              old?.id === tracking &&
+              old.status === "running" &&
+              (detail.status !== "running" ||
+                (detail.revision ?? 0) >= (old.revision ?? 0))
+                ? detail
+                : old,
+            );
+          }
+        } catch {
+          // Retry on the next poll, keeping any playable draft mounted.
+        } finally {
+          loading = false;
+        }
+      }
+    }
+    // Use one stream for the open song. Polling also covers a broken stream,
+    // a suspended browser tab and jobs running elsewhere in the queue.
+    seen.current = -1;
+    const feed = tracking
+      ? new EventSource("/api/songs/" + tracking + "/events")
+      : null;
+    if (feed)
+      feed.onmessage = (e) => {
+        const next: Song = JSON.parse(e.data);
+        if (disposed) return;
+        connectionLost(false);
+        const { live: _frame, ...summary } = next;
+        list((old) => old.map((s) => (s.id === tracking ? summary : s)));
+        void receive(next);
+        if (next.status !== "running") feed.close();
+      };
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      try {
+        const items: Song[] = await api();
+        if (disposed) return;
+        connectionLost(false);
+        list(items);
+        const next = items.find((s) => s.id === tracking);
+        if (next) void receive(next);
+        else if (tracking && current()) location.hash = "";
+      } catch {
+        if (!disposed) connectionLost(true);
+      } finally {
+        polling = false;
+      }
+    }
+    const timer = window.setInterval(poll, 4000);
+    window.addEventListener("focus", poll);
+    return () => {
+      disposed = true;
+      feed?.close();
+      clearInterval(timer);
+      window.removeEventListener("focus", poll);
+    };
+  }, [monitor, tracking, playable]);
+  async function upload(files: File[] = [], language = mode) {
+    if (!files.length || busy) return;
     report("");
-    work(true);
-    const data = new FormData();
-    data.append("file", file);
-    try {
-      const song = await api("?mode=" + language, "POST", data);
-      chooseMode("auto");
-      location.hash = song.id;
-      refresh();
-    } catch (e) {
+    const retryable: File[] = [],
+      failed: string[] = [];
+    // Send files in order so the server can bound the memory used by decoding.
+    for (const [i, file] of files.entries()) {
+      work(
+        files.length > 1
+          ? `Uploading ${i + 1} of ${files.length}`
+          : "Uploading…",
+      );
+      try {
+        if (file.size > 300 * 1024 ** 2)
+          throw new RequestError(
+            "File exceeds 300 MB. Choose a smaller recording.",
+          );
+        const data = new FormData();
+        data.append("file", file);
+        const song = await api("?mode=" + language, "POST", data);
+        if (files.length === 1 && !location.hash) location.hash = song.id;
+        refresh();
+      } catch (e) {
+        const message =
+          e instanceof Error ? e.message : "Could not upload the recording.";
+        failed.push(files.length === 1 ? message : file.name + " · " + message);
+        if (e instanceof RequestError && e.retryable) retryable.push(file);
+      }
+    }
+    work("");
+    if (failed.length < files.length) chooseMode("auto");
+    if (failed.length) {
       setError({
         message:
-          e instanceof Error ? e.message : "Could not upload the recording.",
-        upload:
-          e instanceof RequestError && e.retryable
-            ? { file, mode: language }
-            : undefined,
+          failed.slice(0, 3).join(" · ") +
+          (failed.length > 3
+            ? " · " + (failed.length - 3) + " more failed"
+            : ""),
+        upload: retryable.length
+          ? { files: retryable, mode: language }
+          : undefined,
       });
-    } finally {
-      work(false);
     }
   }
   async function action(s: Song, op: string, choice?: string) {
@@ -184,6 +285,20 @@ function App() {
         (s.status === "ready" || s.edited)
       ) {
         setRetry(s);
+        return;
+      } else if (op === "previous") {
+        if (
+          !confirm(
+            "Switch to the previous sheet and its edits? You can switch back.",
+          )
+        )
+          return;
+        const result = await api("/" + s.id + "/previous", "POST");
+        if (location.hash === "#" + s.id) {
+          open(result);
+          revise((value) => value + 1);
+        }
+        refresh();
         return;
       } else {
         const query = choice ? "?mode=" + choice : "";
@@ -222,6 +337,11 @@ function App() {
               <RefreshCw />
               {s.status === "running" ? "Cancel analysis" : "Reanalyze"}
             </button>
+            {s.previous && (
+              <button onClick={() => action(s, "previous")}>
+                <RefreshCw /> Previous sheet
+              </button>
+            )}
             <button className="danger" onClick={() => action(s, "delete")}>
               <Trash2 />
               Delete
@@ -282,13 +402,18 @@ function App() {
           </button>
         </div>
       </header>
+      {offline && (
+        <div className="wrap lost" role="status">
+          Reconnecting to ChordMap. Analysis may still be running.
+        </div>
+      )}
       {error && (
         <div className="toast" role="alert">
           <span>{error.message}</span>
           {error.upload && (
             <button
               className="retryUpload"
-              onClick={() => upload(error.upload?.file, error.upload?.mode)}
+              onClick={() => upload(error.upload?.files, error.upload?.mode)}
               disabled={busy}
             >
               Retry upload
@@ -340,6 +465,20 @@ function App() {
               Click a chord or word to seek. Use Edit to correct timing and
               text. Chords and key are estimates. Changes inside a word use
               approximate letter positions. Review underlines uncertain matches.
+              Use Hear to play a synthesized chord and Preview to hear the
+              recording.
+            </p>
+            <p>
+              Grid hides lyrics. Rhythm simplifies the progression for
+              accompaniment. Simplify removes bass notes and reduces extensions.
+              Review and Edit use the full chord sequence. Play a draft during
+              vocal transcription or keep just the chords and add lyrics later
+              with Reanalyze.
+            </p>
+            <p>
+              Space plays or pauses. Left and right jump between chords. Press [
+              and ] to loop a passage and Escape to clear it. Choose Review to
+              step through uncertain chords.
             </p>
             <p>
               Transpose and capo change the sheet only. Export a PDF by choosing
@@ -376,7 +515,7 @@ function App() {
             onDrop={(e) => {
               e.preventDefault();
               drop(false);
-              upload(e.dataTransfer.files[0]);
+              upload(Array.from(e.dataTransfer.files));
             }}
           >
             <Registration />
@@ -394,17 +533,18 @@ function App() {
                   onClick={() => picker.current?.click()}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <Upload />}
-                  {busy ? "Uploading…" : "Upload audio"}
+                  {uploading || "Upload audio"}
                 </button>
-                <span>or drag and drop</span>
+                <span>or drop one or more files</span>
               </div>
               <input
                 hidden
                 ref={picker}
                 type="file"
+                multiple
                 accept=".mp3,.wav,.flac,.m4a"
                 onChange={(e) => {
-                  upload(e.target.files?.[0]);
+                  upload(Array.from(e.target.files ?? []));
                   e.target.value = "";
                 }}
               />
@@ -500,8 +640,18 @@ function App() {
                       )}
                       {s.status === "running" ? (
                         <>
-                          <span className="statusStage">{s.stage}</span>
-                          <span className="statusShort">Analyzing</span>
+                          <span className="statusStage">
+                            {s.draft ? "Play chords · " : ""}
+                            {s.stage}
+                            {s.through != null
+                              ? " · " + clock(s.through)
+                              : s.ahead
+                                ? " · " + s.ahead + " ahead"
+                                : ""}
+                          </span>
+                          <span className="statusShort">
+                            {s.draft ? "Play chords" : "Analyzing"}
+                          </span>
                         </>
                       ) : (
                         s.status
@@ -525,7 +675,7 @@ function App() {
         </main>
       ) : (
         <Session
-          key={active.id}
+          key={active.id + revision}
           song={active}
           action={action}
           more={options(active)}

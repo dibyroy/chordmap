@@ -58,14 +58,28 @@ def register(signal, low, high, rate, hop, *, extend=False):
     return gaussian_filter1d(mat @ np.eye(12)[np.arange(low, high) % 12], 1.1, axis=0)
 
 
-def sequence(scores, cost):
-    """Max-sum path with one transition cost per frame, including silence."""
+def sequence(scores, cost, *, transitions=None):
+    """Max-sum path with optional extra costs for changing roots."""
     back = np.empty_like(scores, dtype=np.int32)
     cur = scores[0].copy()
     states = np.arange(cur.size)
+    if transitions is not None:
+        # The chord vocabulary is root-major with one final rest state.
+        # Only the best quality per source root can win a change, reducing
+        # the transition search from all chord pairs to 13 x 13 root pairs.
+        width = (cur.size - 1) // 12
+        offsets = np.arange(12) * width
+        roots = states // width
+        winners = np.full(13, cur.size - 1)
     for i in range(1, len(scores)):
-        best = cur.argmax()
-        change = cur[best] - cost[i]
+        if transitions is None:
+            best = cur.argmax()
+            change = cur[best] - cost[i]
+        else:
+            winners[:12] = cur[:-1].reshape(12, width).argmax(1) + offsets
+            moves = cur[winners, None] - transitions
+            best = winners[moves.argmax(0)][roots]
+            change = moves.max(0)[roots] - cost[i]
         back[i] = np.where(cur >= change, states, best)
         cur = np.maximum(cur, change) + scores[i]
     out = np.empty(len(scores), int)
@@ -309,3 +323,75 @@ def color_changes(path, override, low, high, vocab, dt):
         ):
             continue
         path[a + pivot : b] = vocab.index((root, "m" if q == "" else ""))
+
+
+def rank_extensions(path, pedal, scores, high, low, vocab, dt):
+    """Rerank major chords using independent evidence from the accompaniment.
+
+    Work on whole decoded intervals so a passing note cannot split a chord.
+    Keep roots, pedal overrides and rests fixed. Scores include a final rest
+    column, which is not a candidate for a chord quality.
+    """
+    floor = max(1e-7, 0.035 * np.percentile(high.sum(1), 85))
+    candidates = []
+    confirmed = np.zeros(12, dtype=int)
+    for a, b in runs(path * 16 + pedal):
+        if path[a] == len(vocab) or pedal[a] >= 0 or (b - a) * dt < 0.45:
+            continue
+        root, quality = vocab[path[a]]
+        if quality not in ("", "maj7", "add9"):
+            continue
+        # A resolution up a fourth can support a dominant seventh. Require
+        # a real following chord and independent evidence for the seventh.
+        if not quality and (
+            b == len(path)
+            or path[b] == len(vocab)
+            or vocab[path[b]][0] != (root + 5) % 12
+        ):
+            continue
+        # Trim the edges to avoid borrowing notes from neighboring chords.
+        trim = min(round(0.09 / dt), (b - a) // 5)
+        band = high[a + trim : b - trim]
+        energy = band.sum(1)
+        if (energy > floor).mean() < 0.6:
+            continue
+        shares = band / np.maximum(energy[:, None], floor)
+        local = scores[a:b, :-1].mean(0)
+        triad = vocab.index((root, ""))
+        third = shares[:, (root + 4) % 12]
+        if quality:
+            note = (root + (11 if quality == "maj7" else 2)) % 12
+            bass = low[a:b].mean(0)
+            core = shares[:, [root, (root + 4) % 12, (root + 7) % 12]]
+            if core.sum(1).mean() < 0.3 or bass[note] > 0.4 * bass.sum():
+                continue
+            # A strong third without the extension (or vice versa) is weak
+            # support for the full shape. Allow arpeggios across the interval.
+            color = shares[:, note]
+            support = min((third > 0.05).mean(), (color > 0.10).mean())
+            penalty = 0.20 * max(0, 1 - support / 0.6)
+            if penalty > 0 and local[path[a]] - local[triad] < penalty:
+                path[a:b] = triad
+            continue
+
+        seventh = vocab.index((root, "7"))
+        flat = shares[:, (root + 10) % 12]
+        natural = shares[:, (root + 11) % 12]
+        if (
+            local[seventh] < np.partition(local, -3)[-3]
+            or local[triad] - local[seventh] >= 0.12
+            or flat.mean() <= 1.5 * natural.mean()
+            or third.mean() < 0.04
+        ):
+            continue
+        strong = (flat > 0.08).sum() >= max(0.25 / dt, 0.4 * len(flat))
+        if strong:
+            confirmed[root] += 1
+        if strong or (flat > 0.03).sum() >= max(0.20 / dt, 0.35 * len(flat)):
+            candidates.append((a, b, root, seventh, strong))
+
+    # Two clear instances of the same resolution can support a quieter
+    # voicing elsewhere. Never propagate to a chord with no local seventh.
+    for a, b, root, seventh, strong in candidates:
+        if strong or confirmed[root] >= 2:
+            path[a:b] = seventh

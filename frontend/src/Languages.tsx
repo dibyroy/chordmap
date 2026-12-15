@@ -87,10 +87,10 @@ export function Reanalyze({
             ? "Skip lyric transcription and keep the chord progression."
             : "Transcribe the vocals in their original language. Choose a language if automatic detection missed it."}
       </small>
-      <p className={song.edited ? "danger" : ""}>
-        {song.edited
-          ? "This will replace your edits. Export them first if you want to keep a copy."
-          : "The new analysis will replace the current sheet."}
+      <p>
+        Your current sheet and edits will be saved. After analysis, use Previous
+        sheet in the song menu to switch back. Only one previous version is
+        kept.
       </p>
       <div className="actions">
         <button onClick={onClose}>Cancel</button>

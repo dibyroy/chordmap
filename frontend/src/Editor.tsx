@@ -1,7 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, Play, Trash2, Check, CornerDownLeft, Merge } from "lucide-react";
 import { Analysis, Chord, Word, Section, Row, parse } from "./score";
-import guitar from "@tombatossals/chords-db/lib/guitar.json";
+import type guitar from "@tombatossals/chords-db/lib/guitar.json";
+import { nearestBeat } from "./practiceTools";
+import { midiNotes, playNotes } from "./ear";
+
+function Hear({ symbol }: { symbol: string }) {
+  const [failed, problem] = useState(false);
+  const notes = midiNotes(symbol);
+  if (!notes.length) return null;
+  return (
+    <>
+      <button
+        className="outline hear"
+        title="Play a synthesized reference chord"
+        onClick={() => {
+          problem(false);
+          void playNotes(notes).catch(() => problem(true));
+        }}
+      >
+        <Play /> Hear {symbol}
+      </button>
+      {failed && (
+        <small role="alert">Audio preview unavailable in this browser.</small>
+      )}
+    </>
+  );
+}
 
 // Standard tuning. Each voicing plays root, fifth and octave, low to high.
 function powerVoicings(key: string) {
@@ -25,13 +50,29 @@ function powerVoicings(key: string) {
 
 export function Diagram({
   symbol,
+  sounding,
   close,
 }: {
   symbol: string;
+  sounding: string;
   close: () => void;
 }) {
-  const p = parse(symbol),
-    db: Record<string, typeof guitar.chords.C> = guitar.chords;
+  const p = parse(symbol);
+  const [db, load] = useState<Record<string, typeof guitar.chords.C>>();
+  useEffect(() => {
+    let current = true;
+    import("@tombatossals/chords-db/lib/guitar.json").then(
+      (data) => {
+        if (current) load(data.default.chords);
+      },
+      () => {
+        if (current) load({});
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
   const [n, choose] = useState(0);
   if (!p) return null;
   const alias: Record<string, string> = {
@@ -43,7 +84,7 @@ export function Diagram({
     "G#": "Ab",
     "A#": "Bb",
   };
-  const shapes = db[alias[p.root] || p.root] || [];
+  const shapes = db?.[alias[p.root] || p.root] || [];
   const suffix = p.quality === "m" ? "minor" : p.quality || "major";
   const exact =
     !p.quality && p.bass
@@ -60,6 +101,7 @@ export function Diagram({
         <X />
       </button>
       <h2>{symbol}</h2>
+      <Hear symbol={sounding} />
       {f ? (
         <>
           {!exact && p.bass && (
@@ -118,7 +160,7 @@ export function Diagram({
           </div>
         </>
       ) : (
-        <p>No voicing available.</p>
+        <p>{db ? "No voicing available." : "Loading fingerings…"}</p>
       )}
     </aside>
   );
@@ -159,6 +201,7 @@ export function Editor({
     row?.words.map((w) => w.text).join(" ") || "",
   );
   const [error, warn] = useState("");
+  const beat = nearestBeat(a.beats, +start, a.duration);
   const w = word ? a.words.indexOf(word) : -1,
     c = chord ? a.chords.indexOf(chord) : -1;
   function commit(op = "save") {
@@ -271,6 +314,8 @@ export function Editor({
         const end = b.chords[i + 1]?.start ?? a.duration;
         if (x.end !== end) {
           x.alternatives = [];
+          x.reasons = [];
+          x.review = false;
           x.fit = null;
         }
         x.end = end;
@@ -293,6 +338,11 @@ export function Editor({
       <h3>
         {original ? "Edit" : "Add"} {label.toLowerCase()}
       </h3>
+      {chord?.reasons?.length &&
+      +start === chord.start &&
+      value === chord.symbol ? (
+        <small>{chord.reasons.join(" · ")}</small>
+      ) : null}
       <label>
         {label}
         <input
@@ -301,6 +351,7 @@ export function Editor({
           onChange={(e) => change(e.target.value)}
         />
       </label>
+      {!word && !insert && !section && <Hear symbol={value.trim()} />}
       {chord?.alternatives?.length && +start === chord.start ? (
         <div
           className="tools matches"
@@ -351,6 +402,30 @@ export function Editor({
               Preview
             </button>
           </div>
+          {!word && !insert && (
+            <div className="tools nudge">
+              <button
+                disabled={!start || +start < 0.05}
+                onClick={() => time((+start - 0.05).toFixed(3))}
+              >
+                −50 ms
+              </button>
+              <button
+                disabled={!start || +start + 0.05 >= a.duration}
+                onClick={() => time((+start + 0.05).toFixed(3))}
+              >
+                +50 ms
+              </button>
+              {beat !== undefined && (
+                <button
+                  title={"Move to " + beat.toFixed(3) + " s"}
+                  onClick={() => time(String(beat))}
+                >
+                  Snap to beat
+                </button>
+              )}
+            </div>
+          )}
           {word && (
             <small>
               {word.alignment === "ctc" ? "Forced alignment" : word.alignment}
@@ -367,7 +442,7 @@ export function Editor({
         </>
       )}
       {error && <p className="danger">{error}</p>}
-      <div className="tools">
+      <div className="tools applyTools">
         <button className="primary" onClick={() => commit()}>
           <Check />
           Apply

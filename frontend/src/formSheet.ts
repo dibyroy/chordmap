@@ -1,8 +1,19 @@
 // The browser already laid the sheet out. Rasterize those exact text runs to
 // get particle destinations, including wrapping, punctuation and script shaping.
-export type Point = { x: number; y: number; alpha: number; size: number };
+export type Point = {
+  x: number;
+  y: number;
+  alpha: number;
+  size: number;
+  color?: { hex: string; r: number; g: number; b: number };
+};
 type Pixel = { x: number; y: number; chord: boolean };
-function letters(sheet: HTMLElement, width: number, height: number) {
+function letters(
+  sheet: HTMLElement,
+  width: number,
+  height: number,
+  mix?: number[],
+) {
   const mask = document.createElement("canvas");
   mask.width = width;
   mask.height = height;
@@ -10,7 +21,23 @@ function letters(sheet: HTMLElement, width: number, height: number) {
   if (!pen) return [];
   const bottom =
     document.querySelector("footer")?.getBoundingClientRect().top ?? height;
-  for (const el of sheet.querySelectorAll<HTMLElement>(".chord,.lyric")) {
+  // The compact mix can be the only part of the player above the fold.
+  const wave = sheet
+    .querySelector(".workspace .lane-mix .audioTrace svg")
+    ?.getBoundingClientRect();
+  if (wave && mix?.length) {
+    const scale = (0.46 * wave.height) / Math.max(1, ...mix.map(Math.abs));
+    pen.fillStyle = "#f00";
+    for (let i = 0; i < mix.length; i += 2) {
+      const x = wave.left + (wave.width * (i + 1)) / mix.length;
+      const y = wave.top + wave.height / 2;
+      pen.fillRect(x, y - mix[i] * scale, 1.3, 1.3);
+      pen.fillRect(x, y - mix[i + 1] * scale, 1.3, 1.3);
+    }
+  }
+  for (const el of sheet.querySelectorAll<HTMLElement>(
+    ".workspace .chord,.workspace .lyric",
+  )) {
     const box = el.getBoundingClientRect();
     if (box.top > bottom) break;
     if (!el.firstChild || box.bottom < 0) continue;
@@ -65,6 +92,7 @@ export function formSheet(
   canvas: HTMLCanvasElement,
   points: Point[],
   finish: () => void,
+  mix?: number[],
 ) {
   const host = canvas.closest<HTMLElement>(".session");
   const ctx = canvas.getContext("2d");
@@ -81,7 +109,7 @@ export function formSheet(
   const box = canvas.getBoundingClientRect();
   const width = document.documentElement.clientWidth,
     height = window.innerHeight;
-  const pixels = letters(host, width, height);
+  const pixels = letters(host, width, height, mix);
   if (!pixels.length) {
     finish();
     return;
@@ -98,6 +126,7 @@ export function formSheet(
       x: box.left + p.x,
       y: box.top + p.y,
       a: p.alpha,
+      color: p.color?.hex,
       size: p.size,
       target,
       lag: 0.28 * rank + 0.085 * (p.y / box.height),
@@ -129,7 +158,8 @@ export function formSheet(
       const arc = 4 * u * (1 - u);
       const x = p.x + (p.target.x - p.x) * u;
       const y = p.y + (p.target.y - p.y) * u + arc * p.bend;
-      ctx!.fillStyle = u < 0.68 || p.target.chord ? accent : ink;
+      ctx!.fillStyle =
+        u < 0.68 ? (p.color ?? accent) : p.target.chord ? accent : ink;
       ctx!.globalAlpha = Math.min(1, (1 - u) * p.a + 0.88 * u * u + 0.05 * arc);
       const size = p.size + (1 - p.size) * u;
       ctx!.fillRect(x, y, size, size);
@@ -160,6 +190,7 @@ export function formSheet(
   return () => {
     cancelAnimationFrame(frame);
     controller.abort();
+    canvas.removeAttribute("style");
     host.style.removeProperty("--chrome");
     host.style.removeProperty("--text");
   };

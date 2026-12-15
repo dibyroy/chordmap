@@ -102,6 +102,20 @@ For your own model changes, run `python evaluate.py run --name candidate --compa
 
 ## Reading the scores
 
+Use **Chord order · close** (`close_sequence`) for the main comparison against printed charts. It accepts exact matches and the following pairs in either direction. Both symbols must have the same sounding root and bass. An omitted bass means the root. For example, A and A7 pass, as do Dm/C and Dm7/C. Dm and Dm/C disagree.
+
+| Chord | Also accepted |
+| --- | --- |
+| Major triad | 6, 7, maj7, add9, 9, maj9 |
+| Minor triad | m6, m7, m9 |
+| 7 | 9 |
+| maj7 | maj9 |
+| m7 | m9 |
+
+Each comparison uses one rule. A7 and Amaj7 disagree even though both pass against A. Major and minor stay distinct. Power chords, suspensions, diminished and augmented chords, altered qualities and rests require the same normalized quality. This convention measures agreement with a simplified chart. Listen before substituting one voicing for another.
+
+The scorer aligns the close and exact sequences independently. It collapses only adjacent identical symbols before applying the close rules, so A followed by A7 still represents two changes. A missing or extra change costs one edit. JSON keeps `close.counts.close` for accepted substitutions and `close.counts.same` for exact pairs in that alignment. The existing `symbol_sequence` and `root_sequence` scores remain available. Compare runs scored with the same rules. To update an old baseline, use the current evaluator with the original decoder and unchanged cache, saving the results under a new name.
+
 Each song contributes equally to the mean for a metric. Missing metrics are excluded with the song count shown. Tag means use the same weighting. The placement breakdown pools individual changes. JSON and CSV scores and deltas are fractions. The report shows percentages and percentage point differences.
 
 | Measure | Meaning |
@@ -109,8 +123,8 @@ Each song contributes equally to the mean for a metric. Missing metrics are excl
 | Chord order, root order | One minus the minimum number of insertions, deletions and substitutions divided by the longer sequence length. Adjacent equal labels collapse. Rests reset repetition. Instrumental changes count. Enharmonic spellings and common aliases normalize. Exact symbols include quality and slash bass. |
 | Word error | Word edits divided by reference words. Lower is better. Repeated phrases stay in order. Extra words can push this above 100%. An incomplete chart biases this measure. |
 | Anchor coverage | Fraction of printed chord changes over a word for which that word matches the automatic transcript. A chord in a gap or instrumental bar has no word target. |
-| Chord at word, root at word | Fraction of **all** changes over words with a matching onset inside the corresponding detected word interval or within 200 ms. Missing words count as misses. One-to-one ordered matching prioritizes root matches, then exact symbols, then closeness. Multiple changes may target one sustained word. These are placement proxies because the model supplies the word times. |
-| Timed chord, timed root | Fraction of annotated duration with the corresponding chord or root, measured by exact interval intersection. Requires a .lab file. |
+| At word · close, exact, root | Fraction of **all** changes over words with a matching onset inside the corresponding detected word interval or within 200 ms. Missing words count as misses. One-to-one ordered matching prioritizes root matches, then exact symbols, then compatible extensions, then proximity. Multiple changes may target one sustained word. These are placement proxies because the model supplies the word times. |
+| Timed · close, exact, root | Fraction of annotated duration with the corresponding chord or root, measured by exact interval intersection. Requires a .lab file. |
 | Boundary F1 | One-to-one matches within 200 ms of annotated changes. Counts extra and missed changes independently of chord identity. Excludes the excerpt edges and excerpts without annotated changes. |
 
 ## First measurements

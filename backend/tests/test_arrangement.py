@@ -77,6 +77,107 @@ def test_resolve_sustained_minor_third_but_ignore_short_passing_note():
         assert music.VOCAB[path[-1]] == (root, "" if length == 3 else "m")
 
 
+@pytest.mark.parametrize("quality", ["", "7", "m7", "maj7", "add9"])
+def test_supported_shapes_survive_stem_ranking(quality):
+    t = np.arange(3 * SR) / SR
+    for root, name in enumerate(music.NOTES):
+        upper = 0.15 * sum(tone(48 + root + i, t) for i in music.SHAPES[quality])
+        bass = 0.20 * tone(36 + root, t)
+        events, _ = music.detect(upper + bass, upper, bass)
+        assert [e["symbol"] for e in events] == [name + quality]
+
+
+@pytest.mark.parametrize("note,extended", [(59, "Cmaj7"), (62, "Cadd9")])
+def test_same_mix_distinguishes_melody_from_accompaniment(note, extended):
+    t = np.arange(3 * SR) / SR
+    triad = 0.10 * sum(tone(m, t) for m in (48, 52, 55))
+    bass = 0.15 * tone(36, t)
+    melody = 0.125 * tone(note, t)
+    mix = triad + bass + melody
+    plain, _ = music.detect(mix, triad, bass)
+    full, _ = music.detect(mix, triad + melody, bass)
+    assert [e["symbol"] for e in plain] == ["C"]
+    assert plain[0]["review"] and extended in plain[0]["alternatives"]
+    assert [e["symbol"] for e in full] == [extended]
+
+
+@pytest.mark.parametrize("quality,interval", [("maj7", 11), ("add9", 2)])
+def test_extension_needs_sustained_support_unless_bass_or_scores_confirm_it(
+    quality, interval
+):
+    triad = music.VOCAB.index((0, ""))
+    extended = music.VOCAB.index((0, quality))
+    frames = 24
+    high = np.zeros((frames, 12))
+    high[:, [0, 4, 7]] = 1
+    high[10:12, interval] = 1  # brief passing note
+    low = np.zeros_like(high)
+    low[:, 0] = 1
+    scores = np.zeros((frames, len(music.VOCAB) + 1))
+    scores[:, extended] = 0.9
+    scores[:, triad] = 0.85
+
+    def rank(pedal=-1):
+        path = np.full(frames, extended)
+        arrangement.rank_extensions(
+            path, np.full(frames, pedal), scores, high, low, music.VOCAB, music.DT
+        )
+        return path
+
+    assert (rank() == triad).all()
+    assert (rank(pedal=7) == extended).all()
+    low[:, interval] = 2
+    assert (rank() == extended).all()
+    low[:, interval] = 0
+    scores[:, triad] = 0.5
+    assert (rank() == extended).all()
+    scores[:, triad] = 0.85
+    high[:] = 0
+    assert (rank() == extended).all()
+
+
+def test_dominant_requires_resolution_score_and_local_evidence():
+    # A quieter seventh can borrow support from two clear G7 -> C passages.
+    major = music.VOCAB.index((7, ""))
+    seventh = music.VOCAB.index((7, "7"))
+    tonic = music.VOCAB.index((0, ""))
+    rest = len(music.VOCAB)
+    states = [major, tonic, major, tonic, major, tonic, major, tonic, major, rest]
+    path = np.repeat(states, 20)
+    high = np.zeros((len(path), 12))
+    high[:, [7, 11, 2]] = 1
+    high[:20, 5] = 0.16  # weak but sustained
+    high[40:60, 5] = 1
+    high[80:100, 5] = 1
+    high[160:180, 5] = 1  # followed by silence
+    scores = np.zeros((len(path), len(music.VOCAB) + 1))
+    scores[:, major] = 0.9
+    scores[:, seventh] = 0.85
+
+    def rank():
+        result = path.copy()
+        arrangement.rank_extensions(
+            result,
+            np.full_like(path, -1),
+            scores,
+            high,
+            np.zeros_like(high),
+            music.VOCAB,
+            music.DT,
+        )
+        return result
+
+    expected = path.copy()
+    for start in (0, 40, 80):
+        expected[start : start + 20] = seventh
+    np.testing.assert_array_equal(rank(), expected)
+    scores[80:100, seventh] = 0.1
+    expected[:20] = expected[80:100] = major
+    np.testing.assert_array_equal(rank(), expected)
+    scores[40:60, :3] = 0.88  # seventh outside the top three
+    np.testing.assert_array_equal(rank(), path)
+
+
 def test_gap_recovery_requires_vocal_energy_and_an_independent_matching_decode(
     monkeypatch,
 ):

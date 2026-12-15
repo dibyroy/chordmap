@@ -6,12 +6,14 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
@@ -19,15 +21,27 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from studio import audio, languages
-from studio.run import analyze
+from studio.run import Cancelled, analyze
 from studio.schema import Analysis, Update
+from . import stems
 
 BASE = Path(__file__).resolve().parents[1]
 ROOT = Path(os.getenv("CHORDMAP_DATA", BASE.parent / "data" / "library")).resolve()
 ROOT.mkdir(exist_ok=True, parents=True)
 pool = ThreadPoolExecutor(1)
 mutex = threading.RLock()
-jobs = {}
+
+@dataclass
+class Job:
+    mode: str
+    started: float = field(default_factory=time.time)
+    through: float | None = None
+    draft: Analysis | None = None
+    live: dict = field(default_factory=dict)
+    revision: int = 0
+
+
+jobs: dict[str, Job] = {}
 app = FastAPI(title="ChordMap")
 
 
@@ -50,9 +64,13 @@ def initialize():
         db.execute("""CREATE TABLE IF NOT EXISTS songs(
             id TEXT PRIMARY KEY,title TEXT,artist TEXT,duration REAL,added REAL,ext TEXT,
             artwork INTEGER,sample TEXT,status TEXT,stage TEXT,original TEXT,edits TEXT)""")
-        db.execute(
-            "UPDATE songs SET status='failed',stage='Interrupted. Retry analysis.' WHERE status='running'"
-        )
+        db.execute("""CREATE TABLE IF NOT EXISTS previous_sheet(
+            id TEXT PRIMARY KEY, original TEXT NOT NULL, edits TEXT, lyric_mode TEXT)""")
+        db.execute("""UPDATE songs SET
+            status=CASE WHEN original IS NULL THEN 'failed' ELSE 'ready' END,
+            stage=CASE WHEN original IS NULL THEN 'Interrupted. Retry analysis.'
+              ELSE 'Interrupted. Kept your saved sheet.' END
+            WHERE status='running'""")
         if "lyric_mode" not in {
             c["name"] for c in db.execute("PRAGMA table_info(songs)")
         }:
@@ -108,10 +126,33 @@ def get(key):
         return dict(row)
 
 
-def public(row, detail=False):
+def public(row, detail=False, feed=False):
     original = row.pop("original")
     edits = row.pop("edits")
     row["edited"] = bool(edits)
+    if row["status"] == "running":
+        with mutex:
+            job = jobs.get(row["id"])
+            if job:
+                row.update(
+                    started=job.started,
+                    through=job.through,
+                    lyric_mode=job.mode,
+                    draft=job.draft is not None,
+                    ahead=list(jobs).index(row["id"]),
+                    revision=job.revision,
+                )
+                if detail or feed:
+                    row["live"] = job.live
+                if detail and job.draft is not None:
+                    row["analysis"] = job.draft.model_dump()
+                    row["stems"] = (ROOT / row["id"] / "stems.wav").is_file()
+        return row
+    if detail:
+        with database() as db:
+            row["previous"] = db.execute(
+                "SELECT 1 FROM previous_sheet WHERE id=?", (row["id"],)
+            ).fetchone() is not None
     if original:
         analysis = json.loads(original)
         row.update(
@@ -122,48 +163,82 @@ def public(row, detail=False):
         row["peaks"] = [max(peaks[i : i + 10]) for i in range(0, len(peaks), 10)]
         if detail:
             row["analysis"] = {**analysis, **json.loads(edits or "{}")}
+            row["stems"] = (ROOT / row["id"] / "stems.wav").is_file()
     return row
 
 
-class Cancelled(Exception):
-    pass
+def replace_sheet(db, key, analysis, mode):
+    # Replace the previous snapshot only when the replacement is valid.
+    db.execute(
+        """INSERT OR REPLACE INTO previous_sheet
+           SELECT id, original, edits, lyric_mode FROM songs
+           WHERE id=? AND original IS NOT NULL""", (key,)
+    )
+    db.execute(
+        """UPDATE songs SET original=?, edits=NULL, duration=?, lyric_mode=?,
+           status='ready', stage='Ready' WHERE id=?""",
+        (analysis.model_dump_json(), analysis.duration, mode, key),
+    )
 
 
 def worker(key, token):
     folder = ROOT / key
 
-    def save(status, stage, analysis=None):
+    def checkpoint(stage, through=None):
         with mutex, database() as db:
             if jobs.get(key) is not token:
                 raise Cancelled()
-            if analysis:
-                db.execute(
-                    "UPDATE songs SET original=?,edits=NULL,duration=? WHERE id=?",
-                    (analysis.model_dump_json(), analysis.duration, key),
-                )
-            db.execute(
-                "UPDATE songs SET status=?,stage=? WHERE id=?", (status, stage, key)
-            )
+            token.through = through
+            db.execute("UPDATE songs SET stage=? WHERE id=?", (stage, key))
+
+    def live(update):
+        # Replace snapshots instead of mutating values held by an SSE reader.
+        with mutex:
+            if jobs.get(key) is not token:
+                raise Cancelled()
+            token.live = {**token.live, **update}
+            token.revision += 1
+
+    def preview(data):
+        draft = Analysis.model_validate(data)
+        with mutex:
+            if jobs.get(key) is not token:
+                raise Cancelled()
+            token.draft = draft
 
     try:
-        save("running", "Reading recording")
+        checkpoint("Reading recording")
         row = get(key)
         result = analyze(
             folder / ("audio" + row["ext"]),
             folder,
-            lambda s: save("running", s),
-            mode=row["lyric_mode"],
+            checkpoint,
+            mode=token.mode,
+            preview=preview,
+            progress=checkpoint,
+            live=live,
         )
-        save("ready", "Ready", Analysis.model_validate(result))
+        analysis = Analysis.model_validate(result)
+        with mutex, database() as db:
+            if jobs.get(key) is not token:
+                raise Cancelled()
+            if row["original"] and analysis.config.endswith(":fallback"):
+                db.execute(
+                    "UPDATE songs SET status='ready',stage=? WHERE id=?",
+                    ("A model failed. Kept your saved sheet.", key),
+                )
+            else:
+                replace_sheet(db, key, analysis, token.mode)
     except Cancelled:
         pass
     except Exception:
         traceback.print_exc()
-        if jobs.get(key) is token:
-            save(
-                "failed",
-                "Analysis failed. Check the audio, FFmpeg and model files, then retry.",
-            )
+        with mutex, database() as db:
+            if jobs.get(key) is token:
+                db.execute("""UPDATE songs SET
+                    status=CASE WHEN original IS NULL THEN 'failed' ELSE 'ready' END,
+                    stage=CASE WHEN original IS NULL THEN 'Analysis failed. Check the audio and retry.'
+                    ELSE 'Analysis failed. Kept your saved sheet.' END WHERE id=?""", (key,))
     finally:
         with mutex:
             if jobs.get(key) is token:
@@ -172,9 +247,10 @@ def worker(key, token):
 
 def enqueue(key, mode):
     with mutex, database() as db:
-        jobs[key] = object()
+        jobs[key] = Job(mode)
         db.execute(
-            "UPDATE songs SET status='running',stage='Queued',lyric_mode=? WHERE id=?",
+            """UPDATE songs SET status='running',stage='Queued',
+               lyric_mode=CASE WHEN original IS NULL THEN ? ELSE lyric_mode END WHERE id=?""",
             (mode, key),
         )
         db.commit()
@@ -302,7 +378,7 @@ async def events(key: str):
         last = None
         while True:
             try:
-                row = public(get(key))
+                row = public(get(key), feed=True)
             except HTTPException:
                 break
             if last != row:
@@ -310,7 +386,7 @@ async def events(key: str):
                 last = row
             if row["status"] != "running":
                 break
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.35)
 
     return StreamingResponse(
         stream(),
@@ -325,6 +401,12 @@ def playback(key: str):
     return FileResponse(
         ROOT / key / ("audio.mp3" if row["ext"] == ".mp3" else "play.mp3")
     )
+
+
+@app.get("/api/songs/{key}/stem/{track}")
+def solo(key: str, track: str, request: Request):
+    get(key)
+    return stems.stream(ROOT / key / "stems.wav", track, request.headers.get("range"))
 
 
 @app.get("/api/songs/{key}/cover")
@@ -350,12 +432,39 @@ def retry(key: str, mode: str | None = None):
 def cancel(key: str):
     with mutex, database() as db:
         row = get(key)
+        if row["status"] != "running":
+            return public(row)
         jobs.pop(key, None)
         db.execute(
             "UPDATE songs SET status=?,stage='Cancelled' WHERE id=?",
             ("ready" if row["original"] else "cancelled", key),
         )
     return public(get(key))
+
+
+@app.post("/api/songs/{key}/keep-chords")
+def keep_chords(key: str):
+    with mutex, database() as db:
+        job = jobs.get(key)
+        if not job or not job.draft or get(key)["status"] != "running":
+            raise HTTPException(409, "The chord preview is no longer active.")
+        draft = job.draft.model_copy(update={"config": audio.config("instrumental")})
+        replace_sheet(db, key, draft, "instrumental")
+        db.commit()
+        jobs.pop(key)
+    return song(key)
+
+
+@app.post("/api/songs/{key}/previous")
+def previous(key: str):
+    with mutex, database() as db:
+        current = get(key)
+        old = db.execute("SELECT * FROM previous_sheet WHERE id=?", (key,)).fetchone()
+        if not old or current["status"] != "ready":
+            raise HTTPException(409, "No previous sheet is available right now.")
+        replace_sheet(db, key, Analysis.model_validate_json(old["original"]), old["lyric_mode"])
+        db.execute("UPDATE songs SET edits=? WHERE id=?", (old["edits"], key))
+    return song(key)
 
 
 @app.patch("/api/songs/{key}")
@@ -381,19 +490,39 @@ def update(key: str, data: Update):
     return song(key)
 
 
+def remove_song_files(folder: Path):
+    try:
+        shutil.rmtree(folder)
+    except PermissionError:
+        # OneDrive can mark the app-created directory as read-only on
+        # Windows. Retry only the final rmdir after every file is gone.
+        if (
+            os.name != "nt"
+            or folder.is_symlink()
+            or folder.resolve() != folder
+            or not (folder.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            or any(folder.iterdir())
+        ):
+            raise
+        folder.chmod(stat.S_IWRITE)
+        folder.rmdir()
+
+
 @app.delete("/api/songs/{key}")
 def delete(key: str):
     with mutex, database() as db:
         get(key)
         jobs.pop(key, None)
-        shutil.rmtree(ROOT / key)
+        remove_song_files(ROOT / key)
+        db.execute("DELETE FROM previous_sheet WHERE id=?", (key,))
         db.execute("DELETE FROM songs WHERE id=?", (key,))
     return {"deleted": True}
 
 
-if (BASE.parent / "frontend" / "dist").exists():
+frontend = Path(os.getenv("CHORDMAP_FRONTEND", BASE.parent / "frontend" / "dist"))
+if frontend.is_dir():
     app.mount(
         "/",
-        StaticFiles(directory=BASE.parent / "frontend" / "dist", html=True),
+        StaticFiles(directory=frontend, html=True),
         name="app",
     )

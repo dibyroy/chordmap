@@ -7,7 +7,7 @@ import pytest
 from evals.paired import runner
 from evals.paired.__main__ import main, run_id
 from evals.paired.dataset import discover
-from evals.paired.metrics import edits, read_lab, score, timed
+from evals.paired.metrics import close_enough, edits, read_lab, score, timed
 from evals.paired.sheet import canonical, parse, tokens
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
@@ -96,6 +96,7 @@ def test_single_onset_cannot_be_used_twice_and_extra_events_count(tmp_path):
     assert r["counts"]["anchors"] == 3
     assert r["counts"]["matched"] == 2
     assert r["counts"]["near_root"] == r["counts"]["near_exact"] == 1
+    assert r["counts"]["near_close"] == 1
     assert r["placements"][1]["status"] == "exact"
     assert r["metrics"]["anchor_exact"] == pytest.approx(1 / 3)
     a["words"] = []
@@ -112,7 +113,11 @@ def test_instrumental_does_not_award_free_lyric_points(tmp_path):
         for i, c in enumerate(["C", "Am", "G", "N.C.", "G"])
     ]
     r = score(s, {"words": [], "chords": chords})
-    assert r["metrics"] == {"root_sequence": 0.75, "symbol_sequence": 0.75}
+    assert r["metrics"] == {
+        "root_sequence": 0.75,
+        "symbol_sequence": 0.75,
+        "close_sequence": 0.75,
+    }
     assert r["symbols"]["counts"] == {"same": 3, "extra": 1}
     assert score(s, {"words": [], "chords": []})["metrics"]["root_sequence"] == 0
 
@@ -133,6 +138,7 @@ def test_timed_excerpt_and_spurious_changes(tmp_path):
     ]
     result = timed(labels, events, 7)
     assert result["timed_exact"] == pytest.approx(0.95)
+    assert result["timed_close"] == pytest.approx(0.975)
     assert result["timed_root"] == pytest.approx(0.975)
     assert result["boundary_f1"] == 0.5
     with pytest.raises(ValueError):
@@ -203,11 +209,14 @@ def test_private_run_compare_cache_and_html(tmp_path, monkeypatch):
     path = tmp_path / "runs" / "trial"
     result = json.loads((path / "results.json").read_text())
     assert result["summary"]["symbol_sequence"]["delta"] > 0
+    assert result["summary"]["close_sequence"]["delta"] > 0
     assert result["tracks"][0]["delta"]["symbol_sequence"] > 0
     html = (path / "report.html").read_text()
     assert "<img src=x>" not in html and "&lt;img src=x&gt;" in html
     assert "one%20%26%20two" in html
     assert "symbol_sequence" in (path / "songs.csv").read_text()
+    assert "close_sequence" in (path / "songs.csv").read_text()
+    assert "Chord order · close" in html
     config.write_text('{"capo":2}')
     with pytest.raises(ValueError, match="identical"):
         main(["run", "--name", "unfair", "--compare", "base"], tmp_path)
@@ -311,3 +320,42 @@ def test_wrong_qualities_and_bass_are_distinguished(tmp_path):
     ]
     assert r["metrics"]["anchor_exact"] == 0
     assert r["metrics"]["anchor_root"] == 1
+    assert r["metrics"]["anchor_close"] == 0
+
+
+def test_close_enough_rules_are_symmetric_but_do_not_chain():
+    for a, b in [
+        ("A", "A7"), ("A", "Amaj7"), ("A9", "A7"), ("C", "Cadd9"),
+        ("Bbm", "A#m7"), ("Dm6", "Dmin"), ("Dbmaj9/F", "C#M7/F"),
+        ("F", "F/F"), ("Am9", "Am7"), ("F5", "F5"), ("N", "N.C."),
+    ]:
+        assert close_enough(a, b) and close_enough(b, a)
+    for a, b in [
+        ("A7", "Amaj7"), ("D", "Dm"), ("D", "D5"), ("C", "Csus4"),
+        ("F", "Faug"), ("Gdim", "Gm"), ("C", "D7"), ("G/B", "G7"),
+        ("C7/E", "C/G"), ("Am7", "Am7b5"), ("N", "C"),
+    ]:
+        assert not close_enough(a, b) and not close_enough(b, a)
+
+
+def test_compatible_substitutions_pass_but_changes_still_count(tmp_path):
+    s = parse(chart(tmp_path, "A  Dm  G\nGo now home"))
+    a = {
+        "words": [
+            {"text": word, "start": i, "end": i + 0.5}
+            for i, word in enumerate(s.words)
+        ],
+        "chords": [
+            {"symbol": chord, "start": i, "end": i + 1}
+            for i, chord in enumerate(["A7", "Dm7", "G"])
+        ],
+    }
+    r = score(s, a)
+    assert r["metrics"]["anchor_close"] == r["metrics"]["close_sequence"] == 1
+    assert r["metrics"]["symbol_sequence"] == pytest.approx(1 / 3)
+    assert r["close"]["counts"] == {"close": 2, "same": 1}
+    assert r["placements"][0]["status"] == "close enough"
+    a["chords"].insert(0, {"symbol": "A", "start": 0, "end": 0.1})
+    assert score(s, a)["close"]["counts"] == {"extra": 1, "same": 2, "close": 1}
+    del a["chords"][:2]
+    assert score(s, a)["close"]["counts"] == {"missing": 1, "same": 1, "close": 1}

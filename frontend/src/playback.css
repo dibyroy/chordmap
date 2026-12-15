@@ -1,0 +1,314 @@
+.sheet {
+  position: relative;
+}
+.sheetCursor {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 2px;
+  pointer-events: none;
+  background: var(--accentText);
+  border-radius: 2px;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 38%, transparent);
+  will-change: transform;
+}
+.sheetCursor::before {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  left: -2.5px;
+  top: -3px;
+  background: var(--accentText);
+  border-radius: 50%;
+}
+.beatCount,
+.countTicks {
+  display: flex;
+  align-items: center;
+}
+.beatCount {
+  gap: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.beatCount span {
+  color: var(--ink);
+}
+.countTicks {
+  gap: 3px;
+}
+.countTicks i {
+  font: 11px var(--mono);
+  width: 21px;
+  text-align: center;
+  padding: 4px 0;
+  border-radius: 5px;
+  background: var(--wash);
+}
+.countTicks .accentBeat,
+.measureBeats .accentBeat {
+  color: var(--accentText);
+}
+.countTicks [aria-current="step"] {
+  background: var(--accent);
+  color: var(--contrast);
+  font-weight: 700;
+}
+.sheet .row.instrumental {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 0;
+  margin: 0 0 0.65em;
+}
+.sheet .row.instrumental::after {
+  content: none;
+}
+.sheet .instrumental .anchorGroup.meterBar {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding: 0.38em 0 0;
+  row-gap: 0.14em;
+  break-inside: avoid;
+  overflow: hidden;
+}
+.sheet .instrumental .anchorGroup.meterBar.playingBar {
+  border-color: var(--accentText);
+  background: var(--light);
+}
+.measureName {
+  font: 10px var(--mono);
+  color: var(--muted);
+  padding-left: 0.8em;
+}
+.playingBar .measureName {
+  color: var(--accentText);
+}
+.measureNotes {
+  width: 100%;
+  position: relative;
+  flex-grow: 1;
+}
+.sheet .meterBar .cell.barChange {
+  display: flex;
+  position: absolute;
+  align-items: center;
+  min-height: 1.35em;
+  min-width: 0;
+  padding: 0 0.15em 0 0.36em;
+}
+.sheet .meterBar .cell .chord,
+.meterBar .sustain {
+  line-height: 1.25;
+  white-space: nowrap;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.85em;
+  max-width: 100%;
+  display: block;
+}
+.meterBar .sustain {
+  color: var(--muted);
+}
+.measureBeats {
+  display: grid;
+  min-width: 0;
+}
+.measureBeats button {
+  flex: 1;
+  min-width: 0;
+  font: 11px var(--mono);
+  color: var(--muted);
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.measureBeats button:first-child {
+  border-left: none;
+}
+.measureBeats button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.toolbar .meterPicker {
+  gap: 6px;
+}
+.toolbar .alignBeat {
+  font-size: 12px;
+  padding-inline: 7px;
+}
+@media (min-width: 1080px) {
+  .toolbar:has(.meterPicker) {
+    gap: 7px;
+    font-size: 13px;
+  }
+  .toolbar .step {
+    gap: 2px;
+  }
+  .toolbar .meterPicker select {
+    max-width: 108px;
+  }
+}
+.measureBeats button.beatNow {
+  background: var(--accent);
+  color: var(--contrast);
+  font-weight: 650;
+}
+.sheet .row.instrumental.sung {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 0;
+  row-gap: 1em;
+}
+.sheet .row.instrumental.sung.dense {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sheet .row.sung + .row.sung {
+  margin-top: 1em;
+}
+.sung .measureName {
+  font-size: 11px;
+}
+.sung .measureNotes {
+  flex-grow: 0;
+}
+.measureLyrics {
+  display: grid;
+  flex: 1;
+  align-items: start;
+  min-height: 1.65em;
+  color: var(--ink);
+  padding-bottom: 0.42em;
+}
+.vocalWords {
+  padding: 0 0.12em 0 0.34em;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.vocalWords .lyric {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  letter-spacing: -0.03em;
+  border-radius: 2px;
+  color: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+@container (max-width: 520px) {
+  .measureLyrics {
+    font-size: 0.9em;
+  }
+  .vocalWords {
+    padding-inline: 0.2em 0.07em;
+  }
+}
+.vocalWords .lyric.active {
+  color: var(--accentText);
+  background: color-mix(in srgb, var(--accentText) 14%, transparent);
+}
+.sung .measureBeats button {
+  padding-block: 5px;
+}
+.forming .vocalWords .lyric {
+  opacity: var(--text, 0);
+}
+@media print {
+  .measureBeats button.beatNow {
+    background: none;
+    color: inherit;
+  }
+}
+@container (max-width:840px) {
+  .sheet .row.instrumental {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 940px) {
+  .sheet .row.instrumental.sung {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:340px) {
+  .sheet .row.instrumental {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1050px) {
+  .cues .upcoming button:nth-of-type(n + 3),
+  .cues .upcoming small {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .cues .upcoming span,
+  .cues .upcoming button:nth-of-type(n + 2) {
+    display: none;
+  }
+  .cues .beatCount {
+    gap: 6px;
+  }
+  .countTicks i {
+    width: 16px;
+  }
+}
+@media (max-width: 590px) {
+  .cues .upcoming {
+    display: none;
+  }
+  .cues .countTicks i {
+    width: 13px;
+    padding: 3px 0;
+    font-size: 10px;
+  }
+  .cues .countTicks {
+    gap: 1px;
+  }
+  .cues .beatCount {
+    font-size: 10px;
+    gap: 5px;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .cues .beatCount:has(i:nth-child(7)) span,
+  .cues:has(.cueSource) .beatCount span,
+  .cues:has(.loopWindow) .beatCount span {
+    display: none;
+  }
+  .cues .countTicks {
+    min-width: 0;
+  }
+  .cues .countTicks i {
+    min-width: 3px;
+    flex-shrink: 1;
+  }
+  .cues:has(.cueSource) .countTicks i,
+  .cues:has(.markers button:nth-child(3)) .countTicks i {
+    font-size: 0;
+    height: 10px;
+  }
+  .cues .markers button {
+    padding-inline: 5px;
+    font-size: 10px;
+  }
+}
+@media print {
+  .sheetCursor {
+    display: none;
+  }
+  .sheet .meterBar.playingBar {
+    background: none !important;
+  }
+  .sheet .meterBar .cell .chord {
+    white-space: normal;
+    overflow: visible;
+  }
+}

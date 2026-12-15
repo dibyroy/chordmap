@@ -32,9 +32,9 @@ export function particleInk(
         right = left + p.size * dpr,
         bottom = top + p.size * dpr;
       const col = 4 * Math.floor(left);
-      const red = ramp[col],
-        green = ramp[col + 1],
-        blue = ramp[col + 2];
+      const red = p.color?.r ?? ramp[col],
+        green = p.color?.g ?? ramp[col + 1],
+        blue = p.color?.b ?? ramp[col + 2];
       const alpha = Math.min(1, p.alpha);
       for (
         let y = Math.max(0, Math.floor(top));

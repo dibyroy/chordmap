@@ -4,7 +4,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import resample_poly
 
-from . import arrangement, phrasing, recognizer
+from . import arrangement, cadence, changes, downbeat, phrasing, recognizer, recurring, resolution, tonality, voicing
 from .audio import SR
 
 NOTES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
@@ -116,18 +116,7 @@ def bass_path(path, presence):
 def key(profile):
     if not profile.any():
         return None
-    weights = np.array(
-        [
-            [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
-            [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
-        ]
-    )
-    i = max(
-        range(24),
-        key=lambda i: (
-            np.roll(unit(weights - weights.mean(1)[:, None])[i // 12], i % 12) @ profile
-        ),
-    )
+    i = int((tonality.PROFILES @ profile).argmax())
     return NOTES[i % 12] + ("m" if i >= 12 else "")
 
 
@@ -284,17 +273,47 @@ def decode_chords(
     # Viterbi transition cost is lower for clear templates. Strong short events can outweigh it.
     scores[silent, :-1] = 0
     cost = 1.28 * np.where(cosine.max(1) < 0.95, 1.48, 1.1)
-    path = arrangement.sequence(scores, cost)
+    original = arrangement.sequence(scores, cost)
+    path = tonality.refine(original, scores, cost, chroma, VOCAB, DT)
     pedal = np.full(len(path), -1)
-    original = path.copy()
-    if harmony is not None and bass is not None and duration >= 3 and not weak:
+    use_stems = harmony is not None and bass is not None and duration >= 3 and not weak
+    if use_stems:
         upper = arrangement.register(harmony, 43, 72, RATE, HOP, extend=True)
         lower = arrangement.register(bass, 28, 54, RATE, HOP)
         for i in pair:
             pc = i % 12
             upper[:, pc] = np.maximum(0, upper[:, pc] - np.percentile(upper[:, pc], 12))
-        pedal = arrangement.track_pedals(path, lower, upper, VOCAB, DT)
+        # A nearly empty bass stem can contain a persistent low-level
+        # artifact that the normalized pedal tracker treats as a drone.
+        has_bass = np.percentile(lower.sum(1), 85) > 0.01 * np.percentile(
+            upper.sum(1), 85
+        )
+        if has_bass:
+            pedal = arrangement.track_pedals(path, lower, upper, VOCAB, DT)
         arrangement.color_changes(path, pedal, lower, upper, VOCAB, DT)
+        arrangement.rank_extensions(path, pedal, scores, upper, lower, VOCAB, DT)
+        changes.refine(
+            path,
+            pedal,
+            scores,
+            upper,
+            lower if has_bass else None,
+            presence,
+            VOCAB,
+            SHAPES,
+            DT,
+        )
+        if has_bass:
+            recurring.recover(
+                path, pedal, scores, upper, lower, chroma, VOCAB, SHAPES, DT
+            )
+        voicing.refine(path, pedal, scores, chroma, upper, presence, VOCAB, DT)
+        resolution.recover(
+            path, pedal, scores, chroma, upper, lower if has_bass else low,
+            VOCAB, DT, mix_presence=None if has_bass else presence,
+        )
+        if has_bass:
+            cadence.recover(path, pedal, scores, chroma, upper, lower, VOCAB, DT)
     inversions = bass_path(path, presence)
     if np.any(pedal >= 0):
         roots_by_state = np.array([r for r, q in VOCAB] + [-1])
@@ -312,6 +331,7 @@ def decode_chords(
         name = "N.C."
         alternatives = []
         review = False
+        reasons = []
         if n < len(VOCAB):
             r, quality = VOCAB[n]
             root = NOTES[r]
@@ -358,16 +378,19 @@ def decode_chords(
             # Template and network scales differ. Also flag a clear acoustic
             # disagreement, even if the combined margin looks decisive.
             model_scores = logits[a:b].mean(0)
-            review = bool(
-                (pedal[a:b] >= 0).any()
-                and bottom is not None
-                or weak
-                or (original[a:b] != n).any()
-                or model_scores.max() - model_scores[n] > 0.5
-                or fit < 0.78
-                or margins[1] - margins[0] < 0.018
-                or disagreement[a:b].mean() > 0.45
-            )
+            if weak or disagreement[a:b].mean() > 0.45:
+                reasons.append("Weak or conflicting instrumental evidence")
+            if fit < 0.78:
+                reasons.append("Loose match to the notes")
+            if (pedal[a:b] >= 0).any() and bottom is not None:
+                reasons.append("Check the moving bass")
+            if margins[1] - margins[0] < 0.018:
+                reasons.append("Several close matches")
+            if model_scores.max() - model_scores[n] > 0.5:
+                reasons.append("Chord models disagree")
+            if (original[a:b] != n).any():
+                reasons.append("Changed by musical context")
+            review = bool(reasons)
         events.append(
             dict(
                 symbol=name,
@@ -379,12 +402,15 @@ def decode_chords(
                 end=round((b - 0.5) * DT, 4) if b < len(raw) else duration,
                 fit=fit,
                 review=review,
+                reasons=reasons,
             )
         )
+    if use_stems:
+        changes.snap(events, harmony, bass if has_bass else None, SR)
     return events, chroma
 
 
-def rhythm(mix, drums):
+def rhythm(mix, drums, *, bass=None, other=None, chords=()):
     import librosa
 
     track = (
@@ -394,32 +420,27 @@ def rhythm(mix, drums):
     )
     onset = librosa.onset.onset_strength(y=resample_poly(track, 1, 2), sr=22050)
     tempo, frames = librosa.beat.beat_track(onset_envelope=onset, sr=22050, trim=False)
-    if len(frames) > 5 and np.asarray(tempo).item() < 68:
-        mid = (frames[:-1] + frames[1:]) // 2
-        full = librosa.onset.onset_strength(y=resample_poly(mix, 1, 2), sr=22050)
-        if np.mean(full[mid]) > 1.6 * np.mean(full):
-            frames = np.sort(np.r_[frames, mid])
-            tempo = tempo * 2
-    beats = (frames * 512 / 22050).round(4).tolist()
-    meter = None
-    down = []
-    if len(frames) >= 16:
-        options = []
-        for count in [3, 4]:
-            accents = np.array([onset[frames[i::count]].mean() for i in range(count)])
-            options.append(
-                (
-                    (accents.max() - np.median(accents)) / (accents.mean() + 1e-6),
-                    count,
-                    int(accents.argmax()),
-                )
-            )
-        strength, count, phase = max(options)
-        if strength > 0.29:
-            meter = f"{count}/4"
-            down = beats[phase::count]
+    bpm = float(np.asarray(tempo).item())
+    hop = 512 / 22050
+    frames, factor = downbeat.subdivide(
+        frames, chords, hop, bpm,
+        lambda: librosa.onset.onset_strength(y=resample_poly(mix, 1, 2), sr=22050),
+    )
+    frames = downbeat.repair_tail(frames, onset, factor)
+    # An extrapolated pulse in the last two analysis frames leaves no
+    # room for another attack. Keep the final beat open to the audio end.
+    beats = frames * hop
+    beats = beats[beats < len(mix) / SR - 2 * hop].round(4).tolist()
+    # Some trackers start on the *second* beat when the first attack
+    # coincides with sample zero and has no preceding spectral frame.
+    if len(beats) >= 12:
+        period = np.median(np.diff(beats[:9]))
+        missing = beats[0] - period
+        if abs(missing) < 0.2 * period and np.max(np.abs(mix[: SR // 8])) > 0.01:
+            beats.insert(0, round(max(0.0, float(missing)), 4))
+    meter, down = downbeat.estimate(mix, drums, bass, other, chords, beats)
     return dict(
-        tempo=round(float(np.asarray(tempo).item()), 1) or None,
+        tempo=round(bpm * factor, 1) or None,
         beats=beats,
         downbeats=down,
         meter=meter,

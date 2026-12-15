@@ -1,5 +1,106 @@
 # Chord recognition results
 
+## Version 18 · Recovering changes across repeated choruses
+
+When a repeated progression approaches the tonic from the fourth degree, the decoder checks for a dominant chord hidden inside a long tonic or suspended chord. It looks for the same surrounding progression, independent examples of motion between the two major chords, sustained dominant bass and a local resolution in the bass or upper instruments. Rests and explicit pedal notes are protected. The decoder also treats an open fifth as one continuous chord when it lacks a clear third and the power chord fits at least as well.
+
+| Recording | Close v17 → v18 | Exact v17 → v18 | Missed | Extra |
+| --- | --- | --- | --- | --- |
+| Chaudhary | 51.69% → 54.44% | 41.01% → 43.33% | 8 → 6 | 27 → 27 |
+| Yesterday | 82.76% → 82.76% | 60.92% → 60.92% | 3 → 3 | 6 → 6 |
+| Sweet Child O’ Mine | 74.29% → 74.29% | 62.14% → 62.14% | 12 → 12 | 7 → 7 |
+| Mean scores and total counts | 69.58% → 70.50% | 54.69% → 55.47% | 23 → 21 | 40 → 40 |
+
+On Chaudhary, the two C♯ misses on chart rows 59 and 185 are now matched. The decoder split passages near 1:40, 5:40 and 6:38 into C♯ followed by F♯. Only two of these splits correspond to previously missing chart chords. The chorus still misses B on row 88 and E on rows 92 and 100. The total number of substitutions on this song fell from 51 to 49. All three lyric outputs were unchanged. The romanized chart for Chaudhary still has no reliable word anchors.
+
+All recordings ran through fresh inference. Re-scoring verified identical settings, files, chart parsing and scoring rules. All three songs informed development. These untimed charts measure order and cannot establish the true onset time. On the timed Cedar Trail control, all 11 changes were within 200 ms, with 10.57 ms mean absolute error and 99.64% exact duration agreement. The generated exercise retained all nine changes and 97.22% exact duration agreement.
+
+For transposition, negative cases and open-fifth checks, run `uv run --frozen --extra dev pytest tests/test_v18.py` in the backend. The meter and lyric playhead are separate display features and do not affect scoring.
+
+## Version 17 · Short changes and ambiguous resolutions
+
+The decoder checks whether a progression occurs in full at least twice elsewhere in the recording. At a boundary where the middle chord appears to be missing, it tests short windows on both sides. A resolution must fit the acoustic scores and show sustained evidence in both bass and accompaniment. Pedal notes, suspensions, brief attacks and changes inferred by this pass cannot supply evidence for another insertion.
+
+For ambiguous seventh and suspended chords, the decoder checks the third, recurring movements and which pitches the instruments sustain. If the separated bass has very little energy, a repeated minor seventh to dominant cadence can still draw on the original mix's low register and pitch presence. The decoder disables short insertions in that case. When the bass and harmonic accompaniment both fall nearly silent relative to the recording, it can mark a passage as having no chord.
+
+### Fresh comparison with v16
+
+The [paired protocol](PAIRED_EVAL.md) used unchanged recordings, charts, settings and scoring rules. Each song contributes equally to the mean. Counts are totals from the close alignment. The two versions produced identical lyric tokens and word timings on all three songs.
+
+| Song | Close v16 → v17 | Exact v16 → v17 | Missed | Extra | Different |
+| --- | --- | --- | --- | --- | --- |
+| Chaudhary | 49.44% → 51.69% | 39.44% → 41.01% | 8 → 8 | 29 → 27 | 54 → 51 |
+| Yesterday | 78.16% → 82.76% | 56.32% → 60.92% | 3 → 3 | 6 → 6 | 10 → 6 |
+| Sweet Child O’ Mine | 71.43% → 74.29% | 60.00% → 62.14% | 14 → 12 | 7 → 7 | 19 → 17 |
+| Mean scores and total counts | 66.34% → 69.58% | 51.92% → 54.69% | 25 → 23 | 42 → 40 | 83 → 74 |
+
+Chaudhary improved through fewer false chords around the percussion break at 4:13–4:33 and fewer incorrect labels. Five of its eight misses are in choruses. Automatic language detection remained uncertain and no lyric anchors matched the romanized chart. Yesterday gained four matches by resolving ambiguous suspensions to minor sevenths. Sweet Child O’ Mine gained two short F♯ changes near 4:14.47 and 4:21.99. These times come from the decoder. All three recordings informed development, and their charts lack independent change times.
+
+Root order increased from 74.74% to 77.26%. Cedar Trail retained all 11 changes within 200 ms, with 10.57 ms mean absolute onset error and 99.64% exact duration agreement. The separate generated exercise retained 9 of 9 changes and 97.22% exact duration agreement. The four mix-only stress controls matched the v16 figures below. Run `uv run --frozen --extra dev pytest tests/test_v17.py` in the backend to check passing notes, transposition, weak bass, waveform alignment, lyric updates and stem playback.
+
+## Version 16 · Chord quality and descending bass
+
+After the repeated-passage check, the decoder looks for a sustained major or minor third in the separated accompaniment. It trims the edges of a chord and checks the acoustic score, the competing third and support for the root and fifth. A clear major third with a prominent second can support an added ninth. It preserves suspensions when those tests fail.
+
+In a local minor key, an ambiguous tonic can borrow evidence from a nearby minor shape on the same root. A clear major third protects a major chord borrowed from another key. To reinterpret a relative major over a descending bass line, the decoder requires two matching walks elsewhere, a sustained bass pitch and continued evidence for the previous root. Rests and existing bass overrides stay intact. These checks use the recording alone.
+
+The [paired protocol](PAIRED_EVAL.md) compares the original full chords. The same scorer, charts and settings were used before and after. Across three development recordings, mean close chord order rose from 63.82% to 66.34%, exact symbol order from 49.87% to 51.92% and root order from 74.38% to 74.74%. The number of substitutions fell by ten. Counts of missing and extra changes stayed at 25 and 42. These untimed charts cannot verify onset accuracy or performance on other songs.
+
+On the timed Cedar Trail control v16 retained 12 of 12 labels, all 11 changes within 200 ms, 10.57 ms mean absolute onset error and 99.64% exact duration agreement. The generated exercise recovered 9 of 9 changes and scored 97.22% exact duration agreement. Mix-only stress controls scored 94.67% for piano-like partials, 86.92% for clipping, 98.60% for the drone and 97.49% for uneven phrase lengths. Run `uv run --frozen python -m studio.evaluate` and repeat with `--stress` to check them.
+
+### Optional rhythm arrangement
+
+The player measures major and minor chord duration separately for each root. If one family accounts for over 80% of the evidence and at least two seconds, it can replace an unvoiced third in a power or suspended chord. The player also reduces common extensions and joins adjacent identical shapes. It preserves explicit bass notes. These are accompaniment choices, so the original detection and editing sequence remains available.
+
+The actual shapes displayed at original pitch scored 70.11% close and 62.99% exact against the same charts. The arrangement merged some real changes, increasing the missing count from 25 to 44. Full chords remains the default. Treat these three recordings as development material, including the one in the test folder. Run `uv run --frozen --extra dev pytest tests/test_v16.py` in the backend and `npm test` in the frontend to exercise the guards and display rules.
+
+## Version 15 · Missed changes in repeating passages
+
+A single extended chord can fit the combined notes of several shorter chords. For instance, Am7 contains all the notes of C major. When the bass and upper instruments move to C together, a sustained Am7 label can hide that change.
+
+With usable separated accompaniment and bass, the decoder checks four-note and larger chords after the v14 pass. It compares the pitch patterns in a 4.5-second neighborhood with two other passages 3 to 18 seconds away. Matches must be at least two seconds apart, which keeps nearby offsets of one attack from voting twice.
+
+The decoder combines the local root scores with those of the matching passages and proposes a sequence of roots. Each candidate must beat the existing root both locally and in the other passages. It also needs local support from the bass, accompaniment and mix. Changes shorter than 320 ms are ignored. Below 500 ms the new root and fifth must both belong to the existing chord and be audible in the bass register. The decoder chooses the new quality using the local audio. Existing rests and bass overrides are protected.
+
+The comparison uses no chart, song identifier or fixed progression during inference. The model weights, lyric recognizer and [paired scorer](PAIRED_EVAL.md#reading-the-scores) are unchanged. The method can miss one-off changes or repeated arrangements with different instrumentation. Repeated riffs can also suggest changes that a player would treat as embellishments. Treat a song used to guide the decoder as development material even if its folder still says `test`.
+
+Run `uv run --frozen --extra dev pytest tests/test_recurring.py` from the backend directory for the synthetic controls. They include short changes in all 12 keys, a deliberately different repetition, passing notes, rests and bass overrides. The Cedar Trail timing control retained all 12 chords in order, 99.64% exact duration agreement and all 11 boundaries within 200 ms.
+
+## Version 14 · Chord changes, bass and timing
+
+For recordings at least three seconds long with usable separated accompaniment and a nonempty bass stem, the decoder checks the v13 chord sequence against the audio again.
+
+- **Missed changes.** A new bass pitch must persist for at least 400 ms inside a held chord and have support from both the upper instruments and the local chord scores. A flat seventh followed by a resolution down a fifth can favor a dominant seventh. The check leaves rests and existing pedal overrides alone.
+- **Bass motion.** The decoder combines the bass stem with the lowest salient pitch in the mix. When the bass stem has very little energy relative to the accompaniment, it skips pedal tracking and uses the mix for the new checks. A steady chord tone can identify an inversion. A descending bass between two chords can retain the preceding triad as a slash chord. A continuous line of chord tones can split a held chord when each note lasts at least 550 ms.
+- **Timing.** For adjacent pitched chords, the decoder measures spectral changes every 5 ms and looks for a clear attack within 140 ms of the estimated boundary. The search is also limited to a third of either neighboring interval. Moving the shared boundary keeps the intervals contiguous. It leaves rests and the recording endpoints in place.
+
+The model weights and lyric recognizer are unchanged. With separation off, the v13 decoder still runs. Bass runs and repeated strums can suggest extra changes, and soft attacks or very brief chords may still be missed. The [paired evaluation guide](PAIRED_EVAL.md#reading-the-scores) explains the new close score. An untimed chart can measure chord order but cannot establish boundary error.
+
+On the bundled Cedar Trail recording, both versions matched all 12 chord symbols in order and all 11 boundaries within 200 ms. Mean absolute boundary error fell from 73.8 ms to 10.6 ms and exact duration agreement rose from 97.52% to 99.64%. These measurements use the original synthesizer score for one instrumental arrangement. They do not estimate timing accuracy on other recordings.
+
+Run `uv run --frozen --extra dev pytest tests/test_changes.py tests/test_paired.py` from the backend directory. Use `python evaluate.py demo --name timing-check` from the repository root for the timed Cedar Trail example.
+
+## Version 13 · Local keys and chord progressions
+
+The first pass finds chords from the audio. When a track lasts at least eight seconds and that pass finds at least three distinct roots, a second Viterbi pass uses two more sources of evidence.
+
+- **Local key.** About twice a second, the decoder scores 12 major and 12 minor keys. It combines a 32-second neighborhood with the whole recording, giving the neighborhood four times the weight. The preference for chords in the key weakens when the key is ambiguous. Strong notes can still support a borrowed chord or a modulation.
+- **Root movement.** The decoder favors common moves such as a dominant resolving to the tonic. It also gives more weight to directed root changes that recur in this recording. Holding a chord or changing only its quality does not count as a new root change. A rest breaks the sequence.
+
+The second pass can remove brief false changes but can also suppress genuine passing chords. Review flagged passages, especially around key changes. The model weights and lyric recognizer are unchanged. See [paired evaluation](PAIRED_EVAL.md) for how chart agreement differs from time-based accuracy.
+
+Run `uv run --frozen --extra dev pytest tests/test_tonality.py tests/test_studio.py` from the backend directory. The tests compare the optimized decoder with a full search over predecessor states, transpose an ambiguous progression through all 12 keys, and check a major-to-minor change, a borrowed chord and rests. The bundled Cedar Trail control retained all 12 chords in order, 97.52% timed agreement and all 11 boundaries within 200 ms. The synthetic key-change exercise retained the two 375 ms chords and 96.83% timed agreement. These controls do not establish accuracy on unseen songs.
+
+## Version 12 · Distinguishing triads from extended chords
+
+The decoder now compares a major triad with a proposed major seventh or added ninth using the separated accompaniment. It checks how long the third and the added note persist, discounting the edges of the chord. Strong support from the original decoder or a prominent added note in the bass can preserve an extension.
+
+When the next root is a fourth higher, the decoder also checks for a dominant seventh. That chord must rank among the top three candidates and be close to the major triad in score. The accompaniment must contain the major third and a sustained minor seventh. Two clear resolutions on the same root can support a quieter seventh elsewhere, provided the note is present there too.
+
+This pass keeps the root fixed and skips pedal overrides, rests and intervals shorter than 450 ms. It runs only with usable separated stems. The model weights, mix-only decoder and lyric recognizer are unchanged. A sustained melody can still sound like an extension, and a simplified chart can omit a note heard on the recording.
+
+The regression tests cover major, dominant seventh, minor seventh, major seventh and added-ninth chords in all 12 keys with synthesized accompaniment and bass. They also check passing notes and repeated resolutions. Run `uv run --frozen --extra dev pytest tests/test_arrangement.py` from the backend directory. The bundled Cedar Trail demo retained all 12 chords in order, 97.52% timed agreement and all 11 boundaries within 200 ms. These controls cover specific voicings and one short arrangement. For a comparison on your recordings, follow the [paired evaluation guide](PAIRED_EVAL.md).
+
 ## Version 11 · Hindi vocals and instrumental layers
 
 Three real Hindi songs went through FFmpeg, four-stem separation, transcription, harmonic analysis and sheet alignment. We used the first 72 seconds of each recording, transcoded to 192 kbps MP3 with metadata removed. These are development checks of language, script and timeline handling. None is a Bollywood film soundtrack. No independent timed lyrics or annotated chords were available. Counts describe outputs and cannot establish accuracy.
